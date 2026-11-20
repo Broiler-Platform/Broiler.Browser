@@ -138,7 +138,12 @@ internal sealed class BrowserWindow : Direct2DWindow, IWindowsInputHost
         base.Dispose(disposing);
     }
 
-    private void Dispatch(UiInputEvent input) => _app.Dispatch(input);
+    private void Dispatch(UiInputEvent input)
+    {
+        _app.Dispatch(input);
+        if (input.Kind == UiInputEventKind.PointerMove)
+            WindowsPointerCursor.SetTextCursor(_app.HasSelectableTextAt(input.Position));
+    }
 
     private void SetAnimationActive(bool active)
     {

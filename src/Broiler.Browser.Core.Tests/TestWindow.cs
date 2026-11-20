@@ -22,14 +22,15 @@ internal sealed class TestWindow : IDisposable
     private bool _tickArmed;
     private long _sequence;
 
-    public TestWindow(string url)
+    public TestWindow(string url, Action<string>? copyText = null)
     {
         _host = new BrowserUiHost(
             static () => new BSize(800, 600),
             static () => 1.0,
             static () => { },
             static _ => { },
-            action => { _posted.Enqueue(action); return true; });
+            action => { _posted.Enqueue(action); return true; },
+            setClipboardText: copyText);
         _app = new BrowserApp(_host, () => _renderer, url, active => _tickArmed = active);
     }
 
@@ -275,7 +276,25 @@ internal sealed class TestWindow : IDisposable
         _app.Dispatch(Button(x, y, MouseButtons.None, MouseButtonTransition.Up));
     }
 
-    private UiInputEvent Button(double x, double y, MouseButtons held, MouseButtonTransition transition) =>
+    public void Drag(BPoint start, BPoint end)
+    {
+        _app.Dispatch(Button(start.X, start.Y, MouseButtons.Left, MouseButtonTransition.Down));
+        Move(end.X, end.Y);
+        _app.Dispatch(Button(end.X, end.Y, MouseButtons.None, MouseButtonTransition.Up));
+    }
+
+    public void ControlKey(string name, int code) =>
+        _app.Dispatch(KeyEvent(name, code, KeyboardKeyTransition.Down, KeyboardModifierState.Control));
+
+    public void RightClick(double x, double y)
+    {
+        _app.Dispatch(Button(x, y, MouseButtons.Right, MouseButtonTransition.Down, MouseButton.Right));
+        _app.Dispatch(Button(x, y, MouseButtons.None, MouseButtonTransition.Up, MouseButton.Right));
+        _frame = _app.RenderFrame();
+    }
+
+    private UiInputEvent Button(double x, double y, MouseButtons held, MouseButtonTransition transition,
+        MouseButton button = MouseButton.Left) =>
         UiInputEvent.FromMouseButton(new MouseButtonEvent(
             new InputEventHeader(
                 InputDeviceId.FromOpaqueValue("test-pointer"),
@@ -283,7 +302,7 @@ internal sealed class TestWindow : IDisposable
                 _sequence),
             InputPoint.ClientDeviceIndependentPixels(x, y),
             held,
-            MouseButton.Left,
+            button,
             transition,
             InputEventSource.Synthetic));
 

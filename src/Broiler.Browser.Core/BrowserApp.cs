@@ -29,6 +29,8 @@ using Broiler.UI.FileDialog;
 using Broiler.UI.FileDialog.Standard;
 using Broiler.UI.Label;
 using Broiler.UI.Label.Standard;
+using Broiler.UI.Menu;
+using Broiler.UI.Menu.Standard;
 using Broiler.UI.PrintDialog;
 using Broiler.UI.PrintDialog.Standard;
 using Broiler.UI.Standard;
@@ -291,6 +293,10 @@ internal sealed partial class BrowserApp : IDisposable
 
     /// <summary>The address the window shows.</summary>
     internal string AddressText => _address.Text;
+
+    internal bool HasSelectableTextAt(BPoint position) =>
+        (_session.CapturedElement ?? _session.HitTest(position)) == _viewport &&
+        _viewport.HasSelectableTextAt(position);
 
     public void Dispatch(UiInputEvent input)
     {
@@ -2420,12 +2426,20 @@ internal sealed partial class BrowserApp : IDisposable
 
         /// <summary>The window's history, which a frame's links are <c>:visited</c> by too.</summary>
         public Func<Uri, bool>? VisitedLinkPredicate { get; set; }
+        private readonly StandardMenu _htmlMenu = new()
+        {
+            PresentationMode = UiMenuPresentationMode.ContextMenu,
+            IsTabStop = false,
+            AccessibleName = "Page context menu",
+        };
+        private HtmlLinkClickedEventArgs? _menuLink;
         private InteractiveSession? _interactiveSession;
         private string? _lastAppliedHtml;
 
         // The session's RenderVersion when the document on screen was taken from it: a move shows the
         // page again only when the page has changed since.
         private long _appliedRenderVersion;
+        private long _appliedRenderContentVersion;
 
         // A run of presses at one place: when the last one was, where, and how many there have been, so
         // a page is told which press of a double click this is.
@@ -2510,6 +2524,8 @@ internal sealed partial class BrowserApp : IDisposable
 
         public BrowserViewport(Func<IBroilerRenderer?> getRenderer)
         {
+            AddChild(_htmlMenu);
+            _htmlMenu.ItemInvoked += (_, e) => InvokeHtmlMenuItem(e.Item.Id);
             _getRenderer = getRenderer ?? throw new ArgumentNullException(nameof(getRenderer));
             _frames = new FrameCompositor((html, baseUrl, network, document, viewport) =>
                 CreateContentContainer(html, baseUrl, network, document, viewport: viewport, visited: VisitedLinkPredicate));
@@ -2619,6 +2635,7 @@ internal sealed partial class BrowserApp : IDisposable
             _formState.PageHoldsState = interactiveSession is not null;
             _lastAppliedHtml = documentHtml;
             _appliedRenderVersion = interactiveSession?.RenderVersion ?? 0;
+            _appliedRenderContentVersion = interactiveSession?.RenderContentVersion ?? 0;
             BaseUrl = baseUrl ?? string.Empty;
             _scrollY = 0;
             _pageScrollSeen = 0;
@@ -2654,9 +2671,21 @@ internal sealed partial class BrowserApp : IDisposable
         private void ApplyPageDocument(string? html)
         {
             _appliedRenderVersion = _interactiveSession?.RenderVersion ?? 0;
-            if (string.IsNullOrWhiteSpace(html) || string.Equals(html, _lastAppliedHtml, StringComparison.Ordinal))
+            if (string.IsNullOrWhiteSpace(html))
                 return;
 
+            long contentVersion = _interactiveSession?.RenderContentVersion ?? 0;
+            // The range belongs to the current layout. Defer hover and focus restyling while it
+            // is selected, but apply changes to page content immediately.
+            if (contentVersion == _appliedRenderContentVersion &&
+                _container.GetSelectedText() is { Length: > 0 })
+                return;
+
+            _appliedRenderContentVersion = contentVersion;
+            if (string.Equals(html, _lastAppliedHtml, StringComparison.Ordinal))
+                return;
+
+            _htmlMenu.ClosePopup();
             _lastAppliedHtml = html;
             _suppressNavigation = true;
             try
@@ -2712,6 +2741,7 @@ internal sealed partial class BrowserApp : IDisposable
 
         public void StopSession()
         {
+            _htmlMenu.ClosePopup();
             _interactiveSession?.Dispose();
             _interactiveSession = null;
             _formState.PageHoldsState = false;
@@ -2864,6 +2894,13 @@ internal sealed partial class BrowserApp : IDisposable
 
         protected override bool OnInput(UiInputEvent input)
         {
+            if (_htmlMenu.IsOpen && input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove or UiInputEventKind.PointerWheel)
+            {
+                if (input.Kind == UiInputEventKind.PointerButton && input.MouseButtonTransition == MouseButtonTransition.Down)
+                    _htmlMenu.ClosePopup();
+                return true;
+            }
+
             switch (input.Kind)
             {
                 case UiInputEventKind.PointerButton:
@@ -3009,7 +3046,12 @@ internal sealed partial class BrowserApp : IDisposable
                 }
 
                 if (!cancelled)
-                    _container.HandleMouseDown(point, left, right);
+                {
+                    if (!right)
+                        _container.HandleMouseDown(point, left);
+                    if (left)
+                        Session?.CaptureInput(this);
+                }
 
                 // The press may have moved the page's focus onto a field the window edits: one a
                 // mousedown listener focused.
@@ -3024,23 +3066,32 @@ internal sealed partial class BrowserApp : IDisposable
 
             if (input.MouseButtonTransition == MouseButtonTransition.Up)
             {
+                bool wasDown = (_heldButtons & ButtonMask(input.MouseButton)) != 0;
                 _heldButtons &= ~ButtonMask(input.MouseButton);
-                bool cancelled = DeliverPointer(input, point, PointerInputKind.Up);
+                bool suppressClick = left && (!wasDown || _container.IsSelecting ||
+                    (Session?.CapturedElement == this && !Bounds.Contains(input.Position)));
+                bool cancelled = DeliverPointer(input, point, PointerInputKind.Up, suppressClick);
 
                 // The release still ends a text selection; a click the page cancelled follows no link, and
                 // one the page acted on itself -- validated and submitted a form, or reset it -- submits
                 // nothing of the window's.
-                _suppressNavigation = cancelled || _lastPointerHandled;
+                _suppressNavigation = cancelled || _lastPointerHandled || suppressClick;
                 try
                 {
-                    _container.HandleMouseUp(point, left, right);
+                    if (!right)
+                        _container.HandleMouseUp(point, left);
                 }
                 finally
                 {
                     _suppressNavigation = false;
+                    if (left)
+                        Session?.ReleaseInputCapture(this);
                 }
 
                 ApplyPageDocument(_interactiveSession?.CurrentHtml());
+                if (right && wasDown && (_heldButtons & ButtonMask(MouseButton.Left)) == 0 &&
+                    !cancelled && Bounds.Contains(input.Position))
+                    OpenHtmlMenu(input.Position, point);
                 InvalidateRenderedContent();
                 return true;
             }
@@ -3052,7 +3103,7 @@ internal sealed partial class BrowserApp : IDisposable
         /// Delivers a press, a release or a move at <paramref name="point"/> to the page's scripts, if it
         /// has any. Answers whether they cancelled what it does by default.
         /// </summary>
-        private bool DeliverPointer(UiInputEvent input, PointF point, PointerInputKind kind)
+        private bool DeliverPointer(UiInputEvent input, PointF point, PointerInputKind kind, bool suppressClick = false)
         {
             if (_interactiveSession is not { } session)
                 return false;
@@ -3087,6 +3138,7 @@ internal sealed partial class BrowserApp : IDisposable
                     ScrollY = scrollY,
                     Button = button,
                     Buttons = _heldButtons,
+                    SuppressClick = suppressClick,
                     ClickCount = Math.Max(1, _clickCount),
                     CtrlKey = modifiers.HasFlag(KeyboardModifierState.Control),
                     ShiftKey = modifiers.HasFlag(KeyboardModifierState.Shift),
@@ -3094,7 +3146,9 @@ internal sealed partial class BrowserApp : IDisposable
                     MetaKey = modifiers.HasFlag(KeyboardModifierState.LeftWindows) || modifiers.HasFlag(KeyboardModifierState.RightWindows),
                 });
                 _lastPointerHandled = result.Handled;
-                return result.DefaultPrevented;
+                return kind == PointerInputKind.Up && input.MouseButton == MouseButton.Right
+                    ? result.ContextMenuPrevented
+                    : result.DefaultPrevented;
             }
             catch (Exception ex)
             {
@@ -3160,7 +3214,8 @@ internal sealed partial class BrowserApp : IDisposable
         }
 
         private bool HasPageFocus(UiSession session) =>
-            session.FocusedElement is { } focused && (ReferenceEquals(focused, this) || IsHostedHere(focused));
+            session.FocusedElement is { } focused && focused != _htmlMenu &&
+            (ReferenceEquals(focused, this) || IsHostedHere(focused));
 
         private bool IsHostedHere(UiElement element)
         {
@@ -3180,7 +3235,7 @@ internal sealed partial class BrowserApp : IDisposable
         private bool IsOverHostedControl(UiSession session, BPoint position)
         {
             UiElement? target = session.CapturedElement ?? session.HitTest(position);
-            if (target is null || ReferenceEquals(target, this) || !IsHostedHere(target))
+            if (target is null || target == _htmlMenu || ReferenceEquals(target, this) || !IsHostedHere(target))
                 return false;
 
             UiElement control = target;
@@ -3517,7 +3572,8 @@ internal sealed partial class BrowserApp : IDisposable
                     ApplyPageDocument(session.CurrentHtml());
             }
 
-            _container.HandleMouseMove(point, false, false);
+            _container.HandleMouseMove(point, (_heldButtons & ButtonMask(MouseButton.Left)) != 0,
+                (_heldButtons & ButtonMask(MouseButton.Right)) != 0);
             InvalidateRenderedContent();
             return true;
         }
@@ -3631,11 +3687,12 @@ internal sealed partial class BrowserApp : IDisposable
             if (input.KeyTransition != KeyboardKeyTransition.Down)
                 return false;
 
-            bool control = input.KeyModifiers.HasFlag(KeyboardModifierState.Control);
-            _container.HandleKeyDown(
-                control,
-                IsKey(input, BVirtualKey.A, "A"),
-                IsKey(input, BVirtualKey.C, "C"));
+            bool control = input.KeyModifiers.HasFlag(KeyboardModifierState.Control)
+                && !input.KeyModifiers.HasFlag(KeyboardModifierState.Alt);
+            if (control && IsKey(input, BVirtualKey.A, "A"))
+                SelectAllPageText();
+            if (control && IsKey(input, BVirtualKey.C, "C"))
+                CopyPageText();
 
             if (IsKey(input, BVirtualKey.Down, "Down"))
                 ScrollBy((float)KeyScrollStep);
@@ -3653,6 +3710,57 @@ internal sealed partial class BrowserApp : IDisposable
                 InvalidateRenderedContent();
 
             return true;
+        }
+
+        private void OpenHtmlMenu(BPoint position, PointF pagePoint)
+        {
+            if (Session is not { } session)
+                return;
+
+            EnsureLayout();
+            _container.ScrollOffset = new PointF(0, -_scrollY / _viewportZoom);
+            _container.ClearSelectionOutside(pagePoint);
+            _menuLink = _container.GetLinkTargetAt(pagePoint);
+            bool hasClipboard = session.Host is IUiClipboardHost;
+            var items = new List<UiMenuItem>
+            {
+                new("copy", "Copy") { IsEnabled = hasClipboard && _container.GetSelectedText() is { Length: > 0 } },
+                new("selectAll", "Select All"),
+            };
+            if (_menuLink is not null)
+            {
+                items.Add(new("openLink", "Open Link"));
+                items.Add(new("copyLink", "Copy Link Address") { IsEnabled = hasClipboard });
+            }
+
+            _htmlMenu.SetItems(items);
+            _htmlMenu.Arrange(new BRect(position.X, position.Y, 0, 0));
+            _htmlMenu.OpenPopup();
+        }
+
+        private void InvokeHtmlMenuItem(string id)
+        {
+            switch (id)
+            {
+                case "copy": CopyPageText(); break;
+                case "selectAll": SelectAllPageText(); break;
+                case "openLink" when _menuLink is { } link: OnLinkClicked(this, link); break;
+                case "copyLink" when _menuLink is { } link && Session?.Host is IUiClipboardHost clipboard:
+                    clipboard.SetText(link.Link);
+                    break;
+            }
+        }
+
+        private void SelectAllPageText()
+        {
+            _container.HandleKeyDown(controlKey: true, aKeyCode: true, cKeyCode: false);
+            InvalidateRenderedContent();
+        }
+
+        private void CopyPageText()
+        {
+            if (Session?.Host is IUiClipboardHost clipboard && _container.GetSelectedText() is { Length: > 0 } text)
+                clipboard.SetText(text);
         }
 
         private void ScrollBy(float delta) => SetScroll(_scrollY + delta);
@@ -3921,6 +4029,9 @@ internal sealed partial class BrowserApp : IDisposable
             _renderDirty = true;
             renderList?.Dispose();
         }
+
+        internal bool HasSelectableTextAt(BPoint position) =>
+            Bounds.Contains(position) && (_container.IsSelecting || _container.HasSelectableTextAt(ToLocalPoint(position)));
 
         private PointF ToLocalPoint(BPoint point) =>
             new((float)((point.X - Bounds.Left) / _viewportZoom), (float)((point.Y - Bounds.Top) / _viewportZoom));
