@@ -112,6 +112,11 @@
   <ItemGroup>
     <PackageReference Include="Broiler.CSS.Dom" />
     <PackageReference Include="Broiler.Dom.Html" />
+    <!-- Broiler.JavaScript.Parser 0.1.0-preview.10 references Broiler.ECMAScript.Frontend
+         (built from the same commit as 0.1.0-preview.9) without declaring it as a package
+         dependency. Desktop JIT never hits the internal bridge path, but Android Release
+         Mono AOT compiles all methods and fails to load Broiler.ECMAScript.Frontend. -->
+    <PackageReference Include="Broiler.ECMAScript.Frontend" />
     <PackageReference Include="Broiler.Graphics" />
     <PackageReference Include="Broiler.Layout" />
   </ItemGroup>
