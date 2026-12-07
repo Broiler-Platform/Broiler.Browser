@@ -61,6 +61,14 @@ on:
           the next preview automatically.
         type: string
         default: ''
+      create_draft:
+        description: Keep the release private for review; false publishes the prerelease.
+        type: boolean
+        default: true
+      release_label:
+        description: Optional release line label recorded in the release notes (e.g. Bluebird - Preview 0).
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -94,8 +102,10 @@ jobs:
         with:
           node-version: '24'
 
-      - name: Test the version resolver
-        run: node --test eng/resolve-preview-version.test.mjs
+      - name: Test the version resolver and release packager
+        run: |
+          node --test eng/resolve-preview-version.test.mjs
+          python3 -m unittest discover -s eng -p test_release_packaging.py -v
 
       - name: Resolve version
         id: version
@@ -436,6 +446,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ANDROID_SIGNING_CERT_SHA256: ${{ needs.android.outputs.signing-certificate-sha256 }}
+          CREATE_DRAFT: ${{ inputs.create_draft }}
+          RELEASE_LABEL: ${{ inputs.release_label }}
         run: bash eng/release-draft.sh "$VERSION" artifacts
 
       - name: Summary

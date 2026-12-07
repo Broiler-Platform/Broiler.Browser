@@ -101,13 +101,6 @@ internal sealed class SocketSampler
 
 internal static class WindowsSocketTable
 {
-    [DllImport("iphlpapi.dll")]
-    private static extern uint GetExtendedTcpTable(IntPtr table, ref int size,
-        [MarshalAs(UnmanagedType.Bool)] bool order, int family, int tableClass, uint reserved);
-    [DllImport("iphlpapi.dll")]
-    private static extern uint GetExtendedUdpTable(IntPtr table, ref int size,
-        [MarshalAs(UnmanagedType.Bool)] bool order, int family, int tableClass, uint reserved);
-
     internal static List<SocketRow> Read()
     {
         var result = new List<SocketRow>();
@@ -120,8 +113,8 @@ internal static class WindowsSocketTable
     private static List<SocketRow> ReadTable(bool tcp, bool ipv6)
     {
         uint Read(IntPtr buffer, ref int size) => tcp
-            ? GetExtendedTcpTable(buffer, ref size, false, ipv6 ? 23 : 2, 5, 0) // OWNER_PID_ALL
-            : GetExtendedUdpTable(buffer, ref size, false, ipv6 ? 23 : 2, 1, 0); // OWNER_PID
+            ? Broiler.Native.Windows.Network.IpHelperNative.GetExtendedTcpTable(buffer, ref size, false, ipv6 ? 23 : 2, 5, 0) // OWNER_PID_ALL
+            : Broiler.Native.Windows.Network.IpHelperNative.GetExtendedUdpTable(buffer, ref size, false, ipv6 ? 23 : 2, 1, 0); // OWNER_PID
         int size = 0;
         uint error = Read(IntPtr.Zero, ref size);
         if (error != 122 && error != 0) throw new Win32Exception((int)error, "Reading Windows socket owners failed.");

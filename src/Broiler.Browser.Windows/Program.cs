@@ -1,4 +1,5 @@
 using Broiler.Graphics.Imaging;
+using Broiler.Native.Windows;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -36,7 +37,7 @@ internal static class Program
         // through `dotnet Broiler.Browser.Windows.dll` uses the host's manifest rather than ours, and
         // there this is the only thing that makes the process DPI-aware. Either way awareness must be
         // settled before the first window exists; Direct2DWindow reads the live DPI from creation on.
-        _ = SetProcessDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2.
+        _ = WindowNative.SetProcessDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2.
 
         string? initialUrl = args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]) ? args[0] : null;
 
@@ -50,7 +51,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            MessageBox(IntPtr.Zero, ex.ToString(), "Broiler", MbIconError | MbOk);
+            WindowNative.MessageBox(IntPtr.Zero, ex.ToString(), "Broiler", MbIconError | MbOk);
             return 1;
         }
     }
@@ -72,7 +73,7 @@ internal static class Program
             "Recommendation: use controlled content only. Test unknown content in a VM or sandbox, restrict host, file, and network access, and use resource limits.\n\n" +
             "Choose OK to continue or Cancel to exit.";
 
-        return MessageBox(IntPtr.Zero, message, "Broiler Preview - Safety Notice", MbIconWarning | MbOkCancel) == IdOk;
+        return WindowNative.MessageBox(IntPtr.Zero, message, "Broiler Preview - Safety Notice", MbIconWarning | MbOkCancel) == IdOk;
     }
 
     private const uint MbOk = 0x00000000;
@@ -80,11 +81,4 @@ internal static class Program
     private const uint MbIconError = 0x00000010;
     private const uint MbIconWarning = 0x00000030;
     private const int IdOk = 1;
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int MessageBox(IntPtr hwnd, string text, string caption, uint type);
 }

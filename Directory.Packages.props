@@ -37,6 +37,7 @@
     <PackageVersion Include="Broiler.Hosting.Linux" Version="0.1.0-preview.13" />
     <PackageVersion Include="Broiler.Hosting.Android" Version="0.1.0-preview.13" />
     <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.18" />
+    <PackageVersion Include="Broiler.Native.Windows" Version="0.1.0-preview.12" />
     <PackageVersion Include="Broiler.Documents.Pdf" Version="0.1.0-preview.31" />
     <PackageVersion Include="Broiler.Graphics.Windows" Version="0.1.0-preview.18" />
     <PackageVersion Include="Broiler.Graphics.Linux" Version="0.1.0-preview.17" />

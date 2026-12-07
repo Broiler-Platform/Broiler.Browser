@@ -35,6 +35,11 @@ version=${1:?usage: eng/release-draft.sh <version> <artifacts-dir>}
 artifacts=${2:?usage: eng/release-draft.sh <version> <artifacts-dir>}
 tag="browser-v$version"
 out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+: "${PUBLISH_WINDOWS:=true}" "${PUBLISH_LINUX:=true}" "${PUBLISH_ANDROID:=true}" "${CREATE_DRAFT:=true}" "${RELEASE_LABEL:=}"
+if [ "$PUBLISH_WINDOWS$PUBLISH_LINUX$PUBLISH_ANDROID" = falsefalsefalse ]; then
+  echo 'Select at least one publish target.' >&2; exit 1
+fi
 
 # Python writes the zip so the Unix mode is recorded explicitly (rwxr-xr-x for the
 # executable, rw-r--r-- for everything else) instead of read from the file system, which on
@@ -52,7 +57,7 @@ asset() {
   "$python" - "$dir" "$zip" "$executable" <<'PY'
 import os, sys, zipfile, time
 root, target, executable = sys.argv[1:4]
-stamp = time.localtime()[:6]
+stamp = time.gmtime(int(os.environ.get('SOURCE_DATE_EPOCH', '1767225600')))[:6]
 with zipfile.ZipFile(target, 'w') as z:
     for folder, dirs, files in os.walk(root):
         dirs.sort()
@@ -69,7 +74,12 @@ with zipfile.ZipFile(target, 'w') as z:
     for license_name in ('LICENSE', 'LICENSE.md', 'LICENSE.txt'):
         if os.path.isfile(license_name):
             if 'LICENSE' not in z.namelist():
-                z.write(license_name, 'LICENSE')
+                info = zipfile.ZipInfo('LICENSE', date_time=stamp)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = ((0o100000 | 0o644) << 16)
+                with open(license_name, 'rb') as f:
+                    z.writestr(info, f.read())
             break
 PY
   echo "$zip"
@@ -77,19 +87,29 @@ PY
 
 python=$(command -v python3 || command -v python) || { echo "needs python3" >&2; exit 1; }
 
-# One assignment per asset, so a failing asset() stops the script under set -e.
-win_sc=$(asset win-x64 self-contained Broiler.Browser.Windows.exe)
-win_fd=$(asset win-x64 framework-dependent Broiler.Browser.Windows.exe)
-linux_sc=$(asset linux-x64 self-contained Broiler.Browser.Linux)
-linux_fd=$(asset linux-x64 framework-dependent Broiler.Browser.Linux)
-desktop_assets=("$win_sc" "$win_fd" "$linux_sc" "$linux_fd")
+desktop_assets=()
+desktop_rows=''
+if [ "$PUBLISH_WINDOWS" = true ]; then
+  win_sc=$(asset win-x64 self-contained Broiler.Browser.Windows.exe)
+  win_fd=$(asset win-x64 framework-dependent Broiler.Browser.Windows.exe)
+  desktop_assets+=("$win_sc" "$win_fd")
+  desktop_rows+="| Windows x64 | \`Broiler.Browser-$version-win-x64-self-contained.zip\` | unzip, start \`Broiler.Browser.Windows.exe\` |
+| Windows x64 | \`Broiler.Browser-$version-win-x64-framework-dependent.zip\` | install the .NET 10 runtime, unzip, start \`Broiler.Browser.Windows.exe\` |"$'\n'
+fi
+if [ "$PUBLISH_LINUX" = true ]; then
+  linux_sc=$(asset linux-x64 self-contained Broiler.Browser.Linux)
+  linux_fd=$(asset linux-x64 framework-dependent Broiler.Browser.Linux)
+  desktop_assets+=("$linux_sc" "$linux_fd")
+  desktop_rows+="| Linux x64 | \`Broiler.Browser-$version-linux-x64-self-contained.zip\` | unzip, run \`./Broiler.Browser.Linux\` (X11) |
+| Linux x64 | \`Broiler.Browser-$version-linux-x64-framework-dependent.zip\` | install the .NET 10 runtime, unzip, run \`./Broiler.Browser.Linux\` (X11) |"$'\n'
+fi
 
 android_dir="$artifacts/broiler-browser-android-$version"
 aab="$android_dir/Broiler.Browser-$version.aab"
 apk="$android_dir/Broiler.Browser-$version-arm64.apk"
 android_assets=()
 android_rows=''
-if [ -d "$android_dir" ]; then
+if [ "$PUBLISH_ANDROID" = true ] && [ -d "$android_dir" ]; then
   for f in "$aab" "$apk"; do [ -f "$f" ] || { echo "missing $f" >&2; exit 1; }; done
   android_assets=("$aab" "$apk")
   android_rows="| Android (arm64) | \`Broiler.Browser-$version-arm64.apk\` | install on the device (sideload) |
@@ -104,11 +124,7 @@ production use. Broiler.JS is **not a security sandbox**: open controlled conten
 
 | Platform | File | Run |
 | --- | --- | --- |
-| Windows x64 | \`Broiler.Browser-$version-win-x64-self-contained.zip\` | unzip, start \`Broiler.Browser.Windows.exe\` |
-| Windows x64 | \`Broiler.Browser-$version-win-x64-framework-dependent.zip\` | install the .NET 10 runtime, unzip, start \`Broiler.Browser.Windows.exe\` |
-| Linux x64 | \`Broiler.Browser-$version-linux-x64-self-contained.zip\` | unzip, run \`./Broiler.Browser.Linux\` (X11) |
-| Linux x64 | \`Broiler.Browser-$version-linux-x64-framework-dependent.zip\` | install the .NET 10 runtime, unzip, run \`./Broiler.Browser.Linux\` (X11) |
-$android_rows
+$desktop_rows$android_rows
 
 Each **self-contained** zip holds a single executable with the .NET runtime inside: nothing
 to install, nothing else to copy. Each **framework-dependent** zip holds the application's
@@ -127,11 +143,20 @@ if [ ${#android_assets[@]} -gt 0 ]; then
   } >> "$out/notes.md"
 fi
 
-"$python" eng/write-component-manifest.py --directory "$out" --product browser --version "$version" --repository Broiler-Platform/Broiler.Browser --tag "$tag" --commit "$(git rev-parse HEAD)" --self-contained-mode self-contained --additional "${android_assets[@]}"
+if [ -n "${RELEASE_LABEL:-}" ]; then
+  {
+    echo
+    echo "Release line: **$RELEASE_LABEL**"
+  } >> "$out/notes.md"
+fi
 
+"$python" eng/write-component-manifest.py --directory "$out" --product browser --version "$version" --repository "${GITHUB_REPOSITORY:-Broiler-Platform/Broiler.Browser}" --tag "$tag" --commit "$(git rev-parse HEAD)" --self-contained-mode self-contained --additional "${android_assets[@]}"
+
+draft_args=()
+if [ "$CREATE_DRAFT" = true ]; then draft_args+=(--draft); fi
 gh release create "$tag" "${desktop_assets[@]}" "${android_assets[@]}" "$out/component-release.json" "$out/SHA256SUMS.txt" \
   --verify-tag \
-  --draft \
+  "${draft_args[@]}" \
   --prerelease \
   --title "Broiler Browser $version" \
   --notes-file "$out/notes.md" \
