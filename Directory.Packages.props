@@ -35,22 +35,22 @@
     <PackageVersion Include="Broiler.Layout" Version="0.1.0-preview.25" />
     <PackageVersion Include="Broiler.Net" Version="0.1.0-preview.4" />
     <PackageVersion Include="Broiler.Hosting.Windows" Version="0.1.0-preview.18" />
-    <PackageVersion Include="Broiler.Hosting.Linux" Version="0.1.0-preview.13" />
-    <PackageVersion Include="Broiler.Hosting.Android" Version="0.1.0-preview.13" />
+    <PackageVersion Include="Broiler.Hosting.Linux" Version="0.1.0-preview.18" />
+    <PackageVersion Include="Broiler.Hosting.Android" Version="0.1.0-preview.18" />
     <PackageVersion Include="Broiler.Graphics" Version="0.1.0-preview.20" />
     <PackageVersion Include="Broiler.Native.Windows" Version="0.1.0-preview.12" />
-    <PackageVersion Include="Broiler.Documents.Pdf" Version="0.1.0-preview.31" />
+    <PackageVersion Include="Broiler.Documents.Pdf" Version="0.1.0-preview.40" />
     <PackageVersion Include="Broiler.Graphics.Windows" Version="0.1.0-preview.20" />
-    <PackageVersion Include="Broiler.Graphics.Linux" Version="0.1.0-preview.17" />
-    <PackageVersion Include="Broiler.Graphics.Linux.OpenGL" Version="0.1.0-preview.17" />
+    <PackageVersion Include="Broiler.Graphics.Linux" Version="0.1.0-preview.20" />
+    <PackageVersion Include="Broiler.Graphics.Linux.OpenGL" Version="0.1.0-preview.20" />
     <PackageVersion Include="Broiler.Input.Keyboard" Version="0.1.0-preview.11" />
     <PackageVersion Include="Broiler.Input.Mouse" Version="0.1.0-preview.11" />
     <PackageVersion Include="Broiler.Input.Touch" Version="0.1.0-preview.11" />
     <PackageVersion Include="Broiler.Input.Keyboard.Windows" Version="0.1.0-preview.11" />
     <PackageVersion Include="Broiler.Input.Mouse.Windows" Version="0.1.0-preview.11" />
-    <PackageVersion Include="Broiler.Input.Linux" Version="0.1.0-preview.7" />
-    <PackageVersion Include="Broiler.Input.Keyboard.Linux" Version="0.1.0-preview.7" />
-    <PackageVersion Include="Broiler.Input.Mouse.Linux" Version="0.1.0-preview.7" />
+    <PackageVersion Include="Broiler.Input.Linux" Version="0.1.0-preview.11" />
+    <PackageVersion Include="Broiler.Input.Keyboard.Linux" Version="0.1.0-preview.11" />
+    <PackageVersion Include="Broiler.Input.Mouse.Linux" Version="0.1.0-preview.11" />
     <PackageVersion Include="Broiler.UI.Button.Standard" Version="0.1.0-preview.36" />
     <PackageVersion Include="Broiler.UI.CheckBox.Standard" Version="0.1.0-preview.36" />
     <PackageVersion Include="Broiler.UI.Dialog.Standard" Version="0.1.0-preview.36" />
