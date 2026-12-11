@@ -3,16 +3,11 @@
 [![CI](https://github.com/Broiler-Platform/Broiler.Browser/actions/workflows/ci.yml/badge.svg)](https://github.com/Broiler-Platform/Broiler.Browser/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-Broiler.Browser is the browser application of the [Broiler](https://github.com/Broiler-Platform/Broiler)
-managed-code browser stack for .NET. It holds the three platform heads — Windows, Linux
-and Android — and the shared `Broiler.Browser.Core` chrome they have in common, and embeds
-the `Broiler.HtmlBridge` control that binds the DOM, the renderer and the JavaScript engine
-into one page lifecycle. `Broiler.Cli`, a headless command line, loads pages through the
-same pipeline to capture, evaluate and diagnose them.
+[Feature card](FEATURE_CARD.md) · [Command line](docs/command-line.md) · [Compatibility roadmap](docs/fingerprinting-compatibility-roadmap.md)
 
-Everything below the browser — DOM, CSS, layout, graphics, media, input, UI toolkit, the
-HTML control and the JavaScript engines — lives in its own repository and is consumed here
-as a NuGet package from nuget.org.
+Broiler Browser is a native web browser for Windows, Linux, and Android built on the
+[Broiler](https://github.com/Broiler-Platform/Broiler) .NET stack. Its headless companion,
+`Broiler.Cli`, uses the same page-loading pipeline to capture and diagnose pages without a window.
 
 > **Preview status.** APIs, repository layout and persisted formats are unstable and may
 > change without notice. Substantial portions of this project were developed with AI
@@ -25,28 +20,53 @@ as a NuGet package from nuget.org.
 > and host capabilities must be restricted by the embedding application before running
 > untrusted scripts.
 
+## What you can do
+
+| Task | How |
+| --- | --- |
+| Browse a page | Enter a URL or local HTML file path. Use **Alt+Left** and **Alt+Right** for history, **F5** to reload, or **Stop** to cancel a load. |
+| Save a favorite | Select the star beside the address bar. Select it again to remove the favorite. |
+| Fill in a form | Edit text fields, choose options, toggle checkboxes or radio buttons, and submit the form. |
+| Print the current page | Press **Ctrl+P** to print with the current form values and print styles. See [printing limits](#printing). |
+| Inspect a page without a window | Use [Broiler.Cli](docs/command-line.md) to save rendered images, export the DOM, evaluate JavaScript, or analyze failures. |
+
+Favorites are saved to the default profile’s favorites file. Cookies stay in memory for
+the lifetime of the profile. See [network and cookies](#network-and-cookies) for how
+requests share that state and when pages may navigate to local files.
+
 ## Getting started
 
-The dependency components are NuGet packages, restored from nuget.org by the first build, so a
-plain clone normally contains the browser checkout:
+Install the [.NET SDK and platform prerequisites](#prerequisites), then clone the repository.
+The first build restores the Broiler packages from NuGet using [central package versions](Directory.Packages.props).
 
 ```bash
 git clone https://github.com/Broiler-Platform/Broiler.Browser.git
+cd Broiler.Browser
 ```
 
-The HTTP/2 async follow-up ships in the published `Broiler.HtmlBridge.*`
-`0.1.0-preview.28`, so nothing has to be built locally first. See
-[HTTP/2 dependencies](docs/http2-support.md#dependency-packages).
+### Run the desktop browser
 
-Build and run the Windows head:
-
-```bash
-dotnet build Broiler.Windows.Browser.slnx -c Release
-```
+On Windows, run
 
 ```bash
 dotnet run --project src/Broiler.Browser.Windows/Broiler.Browser.Windows.csproj -c Release
 ```
+
+On Linux with X11 and OpenGL, run
+
+```bash
+dotnet run --project src/Broiler.Browser.Linux/Broiler.Browser.Linux.csproj -c Release
+```
+
+### Build the Android app
+
+With the Android workload installed, build a debug APK with
+
+```bash
+dotnet build Broiler.Android.Browser.slnx -c Debug
+```
+
+### Capture and diagnose a page
 
 Capture a page as an image from the command line:
 
@@ -54,7 +74,15 @@ Capture a page as an image from the command line:
 dotnet run --project src/Broiler.Browser.Cli/Broiler.Browser.Cli.csproj -c Release -- --capture-image https://example.com --output example.png
 ```
 
-See [docs/command-line.md](docs/command-line.md) for everything else it does.
+To compare the image with the document that scripts produced, save the HTML and a diagnostic report.
+
+```bash
+dotnet run --project src/Broiler.Browser.Cli/Broiler.Browser.Cli.csproj -c Release -- --url https://example.com --output example.html
+dotnet run --project src/Broiler.Browser.Cli/Broiler.Browser.Cli.csproj -c Release -- --analyze https://example.com --output-dir example-report
+```
+
+The [command-line guide](docs/command-line.md) covers full-page captures, JavaScript evaluation,
+batch jobs, and layout fuzzing.
 
 The [Sannysoft/CreepJS compatibility roadmap](docs/fingerprinting-compatibility-roadmap.md)
 records the completed practical scope and explicitly deferred API gaps. The
@@ -65,7 +93,7 @@ For Windows packet capture with TCP/UDP process attribution, hostname hints and
 JSON Lines output, see the standalone [Broiler.Traffic CLI](docs/traffic-cli.md).
 It uses the installed Wireshark/TShark and Npcap tools.
 
-Run the tests:
+### Run the browser and CLI tests
 
 ```bash
 dotnet test Broiler.Browser.Tests.slnx -c Release
@@ -93,7 +121,7 @@ optimisation) and one axis, in [`eng/Broiler.Configurations.props`](eng/Broiler.
 | `Debug` / `Release` | — | solution or project |
 | `Debug-Linux` / `Release-Linux` | pins `linux-x64` on the Linux head | project only |
 | `Debug-Windows` / `Release-Windows` | pins `win-x64` on the Windows head | project only |
-| `Debug-VM` / `Release-VM` | runs script on the Broiler.VM JavaScript profile | solution or project |
+| `Debug-VM` / `Release-VM` | selects the experimental Broiler.VM JavaScript profile for testing | solution or project |
 
 The runtime-identifier-pinned pairs are absent from the solutions on purpose — they are published
 per project, and a solution-level build of a configuration a `.slnx` does not declare fails
@@ -103,8 +131,7 @@ per project, and a solution-level build of a configuration a `.slnx` does not de
 dotnet build Broiler.Windows.Browser.slnx -c Debug-VM
 ```
 
-See [docs/vm-javascript-profile.md](docs/vm-javascript-profile.md) for what that changes — and for
-the two things it does **not**: it does not remove Broiler.JS, and no page load runs on the VM yet.
+See the [VM profile guide](docs/vm-javascript-profile.md) for the experimental engine paths. Normal page loads still use Broiler.JS.
 
 ## Printing
 
@@ -131,7 +158,7 @@ does not drag in another platform's backends.
 |---|---|---|
 | `Broiler.Windows.Browser.slnx` | `src/Broiler.Browser.Windows` | 2 |
 | `Broiler.Linux.Browser.slnx` | `src/Broiler.Browser.Linux` | 2 |
-| `Broiler.Android.Browser.slnx` | `src/Broiler.Browser.Android` | 3 |
+| `Broiler.Android.Browser.slnx` | `src/Broiler.Browser.Android` | 2 |
 | `Broiler.Browser.Tests.slnx` | `src/Broiler.Browser.Core.Tests`, `src/Broiler.Browser.Cli.Tests` | 4 |
 | `Broiler.Traffic.Tests.slnx` | `src/Broiler.Traffic.Tests` | 2 |
 
@@ -253,12 +280,7 @@ the release, and can do so by hand from a run's downloaded artifacts.
 | `src/Broiler.App` | Source-only directory shared by the heads — rendering pipeline, page loader, favorites. It has no project of its own; each head links the files it needs. The per-platform hosting utilities (clipboards, input coordinators, the Android view, canvas renderer and input connection) come from the `Broiler.Hosting.Windows`, `.Linux` and `.Android` packages. |
 | `eng/`, `scripts/` | Solution manifest, configuration mapping and generator; the release's version resolver, Android signing and draft-release scripts |
 
-*(Corrected 2026-09-08. Two rows here described `Broiler.VM.Profile.JavaScript` and
-`Broiler.VM.Profile.WebAssembly` as top-level directories of this repository holding "documents
-only — no source tree yet". Neither is a path here at all: both are product projects inside the
-`Broiler.VM` submodule, at `Broiler.VM/src/`, and both have had source for some time. The rows are
-removed rather than repaired because a repository-layout table should list paths that exist. What
-replaces them is the row above, which is a real directory this change added.)*
+The separate [Traffic CLI](docs/traffic-cli.md) and its tests live in `src/Broiler.Traffic` and `src/Broiler.Traffic.Tests`.
 
 ## Dependencies
 
@@ -293,12 +315,9 @@ component; the browser reaches the JavaScript one and none of the WebAssembly on
 head's solution manifest also forbids by pattern. See
 [docs/vm-javascript-profile.md](docs/vm-javascript-profile.md).
 
-*(Corrected 2026-09-08. This paragraph read "`Broiler.VM` is not yet used by the browser heads"
-and described both profiles as living in this repository as documents with no source tree. The
-first half is what this change made false, so it is restated rather than deleted; the second half
-was already false before it — see the note under* Repository layout.*)*
-
 ### Network and cookies
+
+The shared network session prefers [HTTP/2](docs/http2-support.md) and falls back to HTTP/1.1.
 
 Every head creates one `BrowserProfile` (`src/Broiler.Browser.Core/BrowserProfile.cs`) and
 hands it to its `BrowserApp`: a cookie store and one Broiler.Net `BrowserNetworkSession` over it.
@@ -317,14 +336,6 @@ user — typed, a bookmark, the command line — or a page that is itself a `fil
 a file on a share only the user. A page may go back once to a URL its load was redirected away from
 (a cookie challenge reached by a redirect); every URL of the redirect chain counts towards the
 same-path budget that stops a real loop.
-
-### Known issues from composing checkouts
-
-This section described consequences of building the components from checkouts here —
-`Broiler.Layout` vendored as a directory, `Broiler.HTML`'s pre-`src/` reference paths, and
-components compiled more than once. All of them ended with the checkouts: `Broiler.Layout`
-arrives as a dependency of the `Broiler.HTML` and `Broiler.HtmlBridge` packages, and nothing here
-compiles a component any more.
 
 ## Provenance
 
