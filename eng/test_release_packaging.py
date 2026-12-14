@@ -32,6 +32,7 @@ class ReleasePackagingTests(unittest.TestCase):
                     folder = artifacts / f'broiler-browser-{rid}-{variant}-{VERSION}'
                     folder.mkdir()
                     (folder / f'Broiler.Browser.{head}{".exe" if head == "Windows" else ""}').write_bytes(b'executable')
+                    (folder / 'Browser.pdb').write_bytes(b'debug symbols')
             if 'ANDROID' in targets:
                 folder = artifacts / f'broiler-browser-android-{VERSION}'
                 folder.mkdir()
@@ -61,7 +62,7 @@ done
                 return
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             args = (root / 'args').read_text()
-            self.assertEqual('--draft' in args, draft)
+            self.assertIn('--draft', args)
             notes = (root / 'notes').read_text()
             if label:
                 self.assertIn(label, notes)
@@ -75,6 +76,9 @@ done
                 zip_path = root / f'Broiler.Browser-{VERSION}-win-x64-self-contained.zip'
                 with zipfile.ZipFile(zip_path) as z:
                     self.assertEqual((2026, 1, 1, 0, 0, 0), z.getinfo('Broiler.Browser.Windows.exe').date_time)
+                    self.assertNotIn('Browser.pdb', z.namelist())
+                with zipfile.ZipFile(zip_path.with_name(zip_path.stem + '-symbols.zip')) as symbols:
+                    self.assertEqual(symbols.read('Browser.pdb'), b'debug symbols')
 
     def test_each_target_alone(self):
         for target in ('WINDOWS', 'LINUX'):
