@@ -8,8 +8,8 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <BroilerHtmlVersion>0.1.0-preview.30</BroilerHtmlVersion>
     <!-- A property a build against a local pack of Broiler.HtmlBridge can name. The file dialog a page asks for
-         (InteractiveSession.TakePendingFilePick) is in 0.1.0-preview.30. -->
-    <BroilerHtmlBridgeVersion Condition="'$(BroilerHtmlBridgeVersion)' == ''">0.1.0-preview.30</BroilerHtmlBridgeVersion>
+         (InteractiveSession.TakePendingFilePick) is in 0.1.0-preview.31. -->
+    <BroilerHtmlBridgeVersion Condition="'$(BroilerHtmlBridgeVersion)' == ''">0.1.0-preview.31</BroilerHtmlBridgeVersion>
     <BroilerUiVersion>0.1.0-preview.24</BroilerUiVersion>
     <BroilerInputVersion>0.1.0-preview.7</BroilerInputVersion>
     <BroilerGraphicsVersion>0.1.0-preview.14</BroilerGraphicsVersion>
