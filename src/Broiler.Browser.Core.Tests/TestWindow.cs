@@ -7,6 +7,7 @@ using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
 using Broiler.Input.Text;
+using Broiler.Input.Touch;
 using Broiler.UI;
 
 namespace Broiler.Browser.Core.Tests;
@@ -274,6 +275,16 @@ internal sealed class TestWindow : IDisposable
     {
         _app.Dispatch(Button(x, y, MouseButtons.Left, MouseButtonTransition.Down));
         _app.Dispatch(Button(x, y, MouseButtons.None, MouseButtonTransition.Up));
+    }
+
+    /// <summary>Taps (<paramref name="x"/>, <paramref name="y"/>) in the window with a finger, as the Android head reports it.</summary>
+    public void Tap(double x, double y)
+    {
+        foreach (TouchContactState state in (TouchContactState[])[TouchContactState.Pressed, TouchContactState.Released])
+        {
+            _app.Dispatch(UiInputEvent.FromTouchContact(new TouchContactEvent(
+                NextHeader("test-finger"), ContactId: 1, InputPoint.ClientDeviceIndependentPixels(x, y), state)));
+        }
     }
 
     public void Drag(BPoint start, BPoint end)

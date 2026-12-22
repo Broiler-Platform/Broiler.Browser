@@ -314,8 +314,9 @@ internal sealed partial class BrowserApp : IDisposable
         if (handled)
             _host.RequestInvalidate();
 
-        // A move is page input too: a hover handler can start a timer, or navigate; and so is a key.
-        if (input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove
+        // A move is page input too: a hover handler can start a timer, or navigate; and so is a key. A tap is a
+        // click to the page.
+        if (input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove or UiInputEventKind.TouchContact
             or UiInputEventKind.KeyboardKey or UiInputEventKind.TextInput)
         {
             AfterPageInput();
@@ -324,8 +325,9 @@ internal sealed partial class BrowserApp : IDisposable
 
     /// <summary>
     /// What a page's scripts asked for when the user clicked it: a navigation -- a click handler
-    /// setting <c>location.href</c>, or submitting a form -- or work to step, a spinner turning or a
-    /// request's answer arriving, which the animation tick steps as it steps a page loading.
+    /// setting <c>location.href</c>, or submitting a form -- or the file dialog, for the file input of a
+    /// label the user clicked, say; or work to step, a spinner turning or a request's answer arriving,
+    /// which the animation tick steps as it steps a page loading.
     /// </summary>
     private void AfterPageInput()
     {
@@ -343,6 +345,7 @@ internal sealed partial class BrowserApp : IDisposable
             return;
         }
 
+        ShowRequestedFileDialog();
         if (_viewport.HasPendingWork)
             _setAnimationActive(true);
     }
@@ -409,6 +412,8 @@ internal sealed partial class BrowserApp : IDisposable
             return;
         }
 
+        // So can a timer or a request's answer ask for the file dialog, soon after the user's click.
+        ShowRequestedFileDialog();
         if (!_viewport.HasPendingWork)
         {
             SetBusy(false);
@@ -982,6 +987,9 @@ internal sealed partial class BrowserApp : IDisposable
     {
         CancelPendingNavigation();
         _viewport.StopSession();
+
+        // Its page is gone, so the answer is nobody's (BrowserViewport.CancelFilePick).
+        _fileDialog?.Cancel();
         _setAnimationActive(false);
         return ++_navigationGeneration;
     }
@@ -1316,7 +1324,8 @@ internal sealed partial class BrowserApp : IDisposable
     /// <c>onmouseenter</c>, an <c>onfocus</c> -- or frames, whose own scripts run only in a page that
     /// has one. Without a session nothing the user does reaches either. A form gets one too: a press on
     /// its submit button submits through the page (the renderer reports no submit control as a link),
-    /// so on a page with no script at all clicking one did nothing.
+    /// so on a page with no script at all clicking one did nothing. And so does a file input, whose label
+    /// the page clicks it for.
     /// </summary>
     internal static Broiler.HtmlBridge.Scripting.PageContent WithRealmForInlineHandlers(Broiler.HtmlBridge.Scripting.PageContent content) =>
         content.Scripts.Count == 0 && content.DeferredScripts.Count == 0 && content.ModuleRoots.Count == 0 &&
@@ -1325,7 +1334,7 @@ internal sealed partial class BrowserApp : IDisposable
             : content;
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"<[^>]*\son(?:click|dblclick|auxclick|contextmenu|mouse[a-z]+|pointer[a-z]+|focus(?:in|out)?|blur|change|input)\s*=|<i?frame[\s>]|<form[\s>]",
+        @"<[^>]*\son(?:click|dblclick|auxclick|contextmenu|mouse[a-z]+|pointer[a-z]+|focus(?:in|out)?|blur|change|input)\s*=|<i?frame[\s>]|<form[\s>]|<input\s[^>]*\btype\s*=\s*[""']?file\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex ScriptWithoutScripts();
 
@@ -1827,19 +1836,31 @@ internal sealed partial class BrowserApp : IDisposable
         _host.RequestInvalidate();
     }
 
+    private void OnViewportFilePickRequested(object? sender, HtmlFilePickEventArgs e) => ShowFileDialog(e);
+
+    /// <summary>
+    /// Opens the file dialog the page has asked for since the window last looked, if it has. One that comes while
+    /// another dialog is open waits for it to close.
+    /// </summary>
+    private void ShowRequestedFileDialog()
+    {
+        if (_session.ModalElement is null && _viewport.TakePendingFilePick() is { } pick)
+            ShowFileDialog(pick);
+    }
+
     /// <summary>
     /// Opens a file dialog for a page's <c>&lt;input type="file"&gt;</c>. The viewport
-    /// hosts the control but has no window to parent a modal to, so the shell does
+    /// shows the page but has no window to parent a modal to, so the shell does
     /// this half and hands the chosen path back.
     /// </summary>
-    private void OnViewportFilePickRequested(object? sender, HtmlFilePickEventArgs e)
+    private void ShowFileDialog(HtmlFilePickEventArgs pick)
     {
         if (_isShuttingDown)
             return;
 
         if (ChooseFile is { } choose)
         {
-            CompleteFilePick(e, choose(e));
+            CompleteFilePick(pick, choose(pick));
             return;
         }
 
@@ -1848,35 +1869,46 @@ internal sealed partial class BrowserApp : IDisposable
             Mode = UiFileDialogMode.Open,
             CurrentDirectory = Environment.CurrentDirectory,
             PreferredSize = FileDialogPreferredSize,
-            Title = e.AllowsMultiple ? "Add a file" : "Choose a file",
+            Title = pick.AllowsMultiple ? "Add a file" : "Choose a file",
         };
+
+        // What the input accepts is what the dialog lists first, not all the user may choose.
+        if (PageFiles.PatternsFor(pick.Accept) is { } patterns)
+            dialog.SetFileTypeFilters([new("Accepted files", patterns, string.Empty), new("All files", "*.*", string.Empty)], 0);
 
         dialog.ResultCompleted += (_, result) =>
         {
-            CompleteFilePick(e, result.Result.Kind == UiDialogResultKind.Accepted &&
-                                !string.IsNullOrWhiteSpace(result.Result.Value)
+            _fileDialog = null;
+            CompleteFilePick(pick, result.Result.Kind == UiDialogResultKind.Accepted &&
+                                   !string.IsNullOrWhiteSpace(result.Result.Value)
                 ? result.Result.Value
                 : null);
         };
 
+        _fileDialog = dialog;
         dialog.ShowOpenModal(_rootWindow, GetDialogPlacement(FileDialogPreferredSize));
         _host.RequestInvalidate();
     }
+
+    /// <summary>The file dialog on screen, which closes with the page it was opened for; null when there is none.</summary>
+    private StandardFileDialog? _fileDialog;
 
     private static readonly BSize FileDialogPreferredSize = new(560, 380);
 
     /// <summary>
     /// What the file dialog answered for <paramref name="pick"/>: the path chosen, which the window records for
     /// its submission and the page's input takes with its events; or null for a dialog closed without one,
-    /// which the page's input hears as <c>cancel</c>.
+    /// which the page's input hears as <c>cancel</c>. The page can act on either at once, as one that submits
+    /// its form on <c>change</c> does.
     /// </summary>
     private void CompleteFilePick(HtmlFilePickEventArgs pick, string? path)
     {
         if (path is null)
-            _viewport.CancelFilePick(pick.FileInputIndex);
+            _viewport.CancelFilePick(pick);
         else
-            _viewport.RecordPickedFile(pick.ControlId, pick.ControlName, path, pick.AllowsMultiple, pick.FileInputIndex);
+            _viewport.RecordPickedFile(pick, path);
 
+        AfterPageInput();
         _host.RequestInvalidate();
     }
 
@@ -2458,6 +2490,9 @@ internal sealed partial class BrowserApp : IDisposable
         /// <summary>Whether the page acted on the last pointer input it was given itself (<see cref="PointerInputResult.Handled"/>).</summary>
         private bool _lastPointerHandled;
 
+        /// <summary>Whether the page is given the input a control over it is getting (<see cref="TryDispatchThroughPage"/>).</summary>
+        private bool _pageHearsControls;
+
         /// <summary>The page's <see cref="InteractiveSession.FieldVersion"/> the field editor last followed.</summary>
         private long _followedFieldVersion = -1;
 
@@ -2535,7 +2570,25 @@ internal sealed partial class BrowserApp : IDisposable
             _formEditor.SubmitRequested += (_, e) => SubmitHostedField(e.FieldId, e.FieldName);
             _controlHost = new HtmlFormControlHost(this, _formState);
             _controlHost.Changed += (_, _) => Invalidate(UiInvalidationKind.Render);
-            _controlHost.FilePickRequested += (_, e) => FilePickRequested?.Invoke(this, e);
+
+            // A page whose scripts run asks for the dialog itself when its input is clicked, unless they cancelled
+            // the click (TakePendingFilePick). Asking for it here as well would open it twice. A tap goes to the
+            // control alone, so the page is given its click first.
+            _controlHost.FilePickRequested += (_, e) =>
+            {
+                HtmlFilePickEventArgs? pick = e;
+                if (_interactiveSession is not null)
+                {
+                    if (_pageHearsControls)
+                        return;
+
+                    ClickPageUnder(e.Control);
+                    pick = TakePendingFilePick();
+                }
+
+                if (pick is not null)
+                    FilePickRequested?.Invoke(this, pick);
+            };
 
             // The user's choice in a hosted select is the page's select's too, with its input and change: the
             // option of a drop-down, every option of a multiple select's list.
@@ -2556,42 +2609,73 @@ internal sealed partial class BrowserApp : IDisposable
         /// <summary>The controls drawn over the page's own.</summary>
         internal IReadOnlyList<UiElement> HostedControls => _controlHost.Controls;
 
-        /// <summary>Raised when a hosted file control was activated; the shell shows the dialog.</summary>
+        /// <summary>
+        /// Raised when a hosted file control was activated by itself, on a page whose scripts do not run or by a
+        /// tap; the shell shows the dialog.
+        /// </summary>
         public event EventHandler<HtmlFilePickEventArgs>? FilePickRequested;
 
         /// <summary>
-        /// Records the file the shell's dialog returned and refreshes the control. A
-        /// <c>multiple</c> input accumulates, so picking again adds to its selection
-        /// instead of replacing it — the dialog chooses one file at a time. The page's input
-        /// <paramref name="fileInputIndex"/> takes what the control holds now, with its input and change.
+        /// The file dialog the live page has asked for since the window last looked, or <c>null</c>: a click
+        /// reached a file input of its -- the user's on the input or its label, a script's -- or a script called
+        /// <c>showPicker()</c>. The input need not be one the window draws a control over, or be in the page.
         /// </summary>
-        public void RecordPickedFile(string controlId, string controlName, string path, bool allowsMultiple, int fileInputIndex = -1)
+        public HtmlFilePickEventArgs? TakePendingFilePick()
         {
-            if (allowsMultiple)
-                _formState.AddSelectedFile(controlId, controlName, path);
-            else
-                _formState.SetSelectedFile(controlId, controlName, path);
+            if (_interactiveSession is not { } page || page.TakePendingFilePick() is not { } request)
+                return null;
 
-            _controlHost.RefreshFileLabels();
-
-            if (_interactiveSession is { } page && fileInputIndex >= 0)
+            // The window's own record of the files knows an input by its id or its name.
+            (string id, string name) = HtmlFormControlHost.IdentifyFileInput(GetPageHtml(), request.FileInputIndex);
+            return new HtmlFilePickEventArgs(id, name, request.Multiple, request.FileInputIndex)
             {
-                List<ChosenFile> files = [];
-                foreach (string chosen in _formState.GetSelectedFiles(controlId, controlName))
-                {
-                    if (PageFiles.Read(chosen) is { } file)
-                        files.Add(file);
-                }
-
-                if (page.SetFilesByUser(fileInputIndex, files))
-                    ShowPageIfChanged();
-            }
+                Accept = request.Accept,
+                Held = request.Files,
+                Page = page,
+            };
         }
 
-        /// <summary>The shell's dialog for the page's file input <paramref name="fileInputIndex"/> closed without a file: the input hears <c>cancel</c>.</summary>
-        public void CancelFilePick(int fileInputIndex)
+        /// <summary>
+        /// The file the shell's dialog returned for <paramref name="pick"/>. The page's input takes it, with its
+        /// input and change, and the window records it for the control's label and for a submission it builds
+        /// itself. A <c>multiple</c> input accumulates, so picking again adds to its selection instead of
+        /// replacing it — the dialog chooses one file at a time -- as the page has the selection: a script may
+        /// have emptied it since. A page that is not on screen any more gets nothing.
+        /// </summary>
+        public void RecordPickedFile(HtmlFilePickEventArgs pick, string path)
         {
-            if (_interactiveSession is { } page && fileInputIndex >= 0 && page.CancelFilePickByUser(fileInputIndex))
+            if (!ReferenceEquals(pick.Page, _interactiveSession))
+                return;
+
+            bool adds = pick.AllowsMultiple && (pick.Page is null || pick.Held.Count > 0);
+            if (pick.Page is { } page)
+            {
+                if (PageFiles.Read(path) is not { } file)
+                {
+                    // Gone or unreadable since the dialog listed it: nothing was chosen.
+                    CancelFilePick(pick);
+                    return;
+                }
+
+                if (page.SetFilesByUser(pick.FileInputIndex, adds ? PageFiles.Add(pick.Held, file) : [file]))
+                    ShowPageIfChanged();
+            }
+
+            // An input that is not in the page, or has neither an id nor a name, is known to the page alone.
+            if (pick.ControlId.Length == 0 && pick.ControlName.Length == 0)
+                return;
+
+            if (adds)
+                _formState.AddSelectedFile(pick.ControlId, pick.ControlName, path);
+            else
+                _formState.SetSelectedFile(pick.ControlId, pick.ControlName, path);
+            _controlHost.RefreshFileLabels();
+        }
+
+        /// <summary>The shell's dialog for <paramref name="pick"/> closed without a file: the page's input hears <c>cancel</c>.</summary>
+        public void CancelFilePick(HtmlFilePickEventArgs pick)
+        {
+            if (pick.Page is { } page && ReferenceEquals(page, _interactiveSession) && page.CancelFilePickByUser(pick.FileInputIndex))
                 ShowPageIfChanged();
         }
 
@@ -3103,12 +3187,15 @@ internal sealed partial class BrowserApp : IDisposable
         /// Delivers a press, a release or a move at <paramref name="point"/> to the page's scripts, if it
         /// has any. Answers whether they cancelled what it does by default.
         /// </summary>
-        private bool DeliverPointer(UiInputEvent input, PointF point, PointerInputKind kind, bool suppressClick = false)
+        private bool DeliverPointer(UiInputEvent input, PointF point, PointerInputKind kind, bool suppressClick = false) =>
+            DeliverPointer(input.MouseButton, input.KeyModifiers, point, kind, suppressClick);
+
+        private bool DeliverPointer(MouseButton mouseButton, KeyboardModifierState modifiers, PointF point, PointerInputKind kind, bool suppressClick)
         {
             if (_interactiveSession is not { } session)
                 return false;
 
-            int button = input.MouseButton switch
+            int button = mouseButton switch
             {
                 MouseButton.Right => 2,
                 MouseButton.Middle => 1,
@@ -3129,7 +3216,6 @@ internal sealed partial class BrowserApp : IDisposable
 
             // Page coordinates: the point in the viewport, in CSS pixels, plus how far the page is scrolled.
             float scrollY = _scrollY / _viewportZoom;
-            KeyboardModifierState modifiers = input.KeyModifiers;
             try
             {
                 _lastPointerHandled = false;
@@ -3146,7 +3232,7 @@ internal sealed partial class BrowserApp : IDisposable
                     MetaKey = modifiers.HasFlag(KeyboardModifierState.LeftWindows) || modifiers.HasFlag(KeyboardModifierState.RightWindows),
                 });
                 _lastPointerHandled = result.Handled;
-                return kind == PointerInputKind.Up && input.MouseButton == MouseButton.Right
+                return kind == PointerInputKind.Up && mouseButton == MouseButton.Right
                     ? result.ContextMenuPrevented
                     : result.DefaultPrevented;
             }
@@ -3189,6 +3275,19 @@ internal sealed partial class BrowserApp : IDisposable
         /// </para>
         /// </remarks>
         internal bool TryDispatchThroughPage(UiInputEvent input, UiSession session, out bool handled)
+        {
+            _pageHearsControls = true;
+            try
+            {
+                return DispatchThroughPage(input, session, out handled);
+            }
+            finally
+            {
+                _pageHearsControls = false;
+            }
+        }
+
+        private bool DispatchThroughPage(UiInputEvent input, UiSession session, out bool handled)
         {
             handled = false;
             if (_interactiveSession is not { } page)
@@ -3487,6 +3586,24 @@ internal sealed partial class BrowserApp : IDisposable
 
             ShowPageIfChanged();
             return handled;
+        }
+
+        /// <summary>
+        /// The page's click for one that went to <paramref name="control"/> alone, which the window hosts over the
+        /// page: pressed and released in the middle of it, where the page has its own control.
+        /// </summary>
+        private void ClickPageUnder(UiElement? control)
+        {
+            if (control is null)
+                return;
+
+            BRect bounds = control.Bounds;
+            PointF point = ToLocalPoint(new BPoint(bounds.Left + (bounds.Width / 2), bounds.Top + (bounds.Height / 2)));
+            _heldButtons = ButtonMask(MouseButton.Left);
+            DeliverPointer(MouseButton.Left, KeyboardModifierState.None, point, PointerInputKind.Down, suppressClick: false);
+            _heldButtons = 0;
+            DeliverPointer(MouseButton.Left, KeyboardModifierState.None, point, PointerInputKind.Up, suppressClick: false);
+            ShowPageIfChanged();
         }
 
         /// <summary>

@@ -179,9 +179,11 @@ public class WindowClickTests
         Assert.Contains("latermarker", Painted(window));
     }
 
-    /// <summary>A click whose listener navigates the page is followed.</summary>
-    [Fact(Timeout = 600000)]
-    public void A_Click_That_Navigates_Is_Followed()
+    /// <summary>A click whose listener navigates the page is followed, and so is a tap: the window asked the page after a mouse's click alone.</summary>
+    [Theory(Timeout = 600000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_Click_That_Navigates_Is_Followed(bool tap)
     {
         string page = $$"""
             <!DOCTYPE html><html><body style="margin: 0">
@@ -197,7 +199,15 @@ public class WindowClickTests
         using var window = new TestWindow(server.Url("/page"));
         window.Settle();
 
-        ClickPage(window, 40, 30);
+        if (tap)
+        {
+            window.Tap(window.PageArea.Left + 40, window.PageArea.Top + 30);
+            window.Settle();
+        }
+        else
+        {
+            ClickPage(window, 40, 30);
+        }
 
         Assert.Contains("nextpage", Painted(window));
     }

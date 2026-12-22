@@ -162,10 +162,18 @@ user has left it wrong.
   is loaded as it is -- a `post` with the body the bridge encoded (`NavigationRequest.Body`). A choice in
   a select the window draws for the page's (`HtmlFormControlHost`) is the page's select's too
   (`SelectOptionByUser`), with its `input` and `change` -- every option chosen in a multiple select's
-  list (`SelectOptionsByUser`). A file chosen in the window's picker is the page's input's
+  list (`SelectOptionsByUser`). A file chosen in the window's dialog is the page's input's
   (`SetFilesByUser`: its name, the type its extension gives, its time and its bytes), with `input` and
-  `change`, and a picker closed without one is its `cancel`; the window still reads the files from the
-  disk for its own submission.
+  `change`, and a dialog closed without one is its `cancel`.
+- **The page asks for the file dialog.** The window opened it for a click on the control it draws over a
+  file input, and most pages hide theirs behind a label or a button of their own. The page's request
+  (`InteractiveSession.TakePendingFilePick`) is taken where its navigations are, after the user's input and
+  after a step, and the window's control asks for nothing itself while the page's scripts run. It names the
+  input by its place among the page's file inputs, so the window needs no control over it, nor an id: it
+  looks up the two its own record of the files goes by. A page with a file input always has a session, script or
+  not, since its labels are the page's to act on. The dialog gives one file at a time and adds it to what an
+  input that takes several holds *according to the page*, which may have emptied it. It lists what the input
+  accepts first. It closes when its page is left, and an answer for a page that is gone is nobody's.
 - **Only a link or a form's button goes anywhere.** A click the renderer reports on a button that
   submits no form -- one in no form, a reset or a plain button -- is the page's alone: the renderer
   resolves such a button to the page's own URL, and following that loaded the page again under every

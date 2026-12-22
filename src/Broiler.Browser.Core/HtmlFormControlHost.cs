@@ -97,7 +97,8 @@ internal sealed class HtmlFormControlHost
     /// Raised when the user activated a file control. The host does not own a window,
     /// so choosing the file is the browser's job; it records the result through
     /// <see cref="HtmlFormState.SetSelectedFile"/> and calls
-    /// <see cref="RefreshFileLabels"/>.
+    /// <see cref="RefreshFileLabels"/>. A page whose scripts run asks for the dialog itself
+    /// when its input is clicked, so there this only says that the control was.
     /// </summary>
     public event EventHandler<HtmlFilePickEventArgs>? FilePickRequested;
 
@@ -214,7 +215,7 @@ internal sealed class HtmlFormControlHost
             string type = (element.GetAttribute("type") ?? string.Empty).Trim();
             bool isRadio = isInput && string.Equals(type, "radio", StringComparison.OrdinalIgnoreCase);
             bool isCheckBox = isInput && string.Equals(type, "checkbox", StringComparison.OrdinalIgnoreCase);
-            bool isFile = isInput && string.Equals(type, "file", StringComparison.OrdinalIgnoreCase);
+            bool isFile = IsFileInput(element);
             if (isFile)
                 fileIndex++;
             if (!isSelect && !isRadio && !isCheckBox && !isFile)
@@ -228,6 +229,24 @@ internal sealed class HtmlFormControlHost
             yield return new ControlSite(element, id, isSelect, isRadio, isFile, isFile ? fileIndex : selectIndex);
         }
     }
+
+    /// <summary>
+    /// The id and the name of the page's file input <paramref name="fileInputIndex"/> in
+    /// <paramref name="pageHtml"/>, which <see cref="HtmlFormState"/> knows its files by: counted as
+    /// <see cref="FindControls"/> does, with no control hosted for it, as for one that is not displayed. Both
+    /// empty when the page has none there.
+    /// </summary>
+    internal static (string Id, string Name) IdentifyFileInput(string pageHtml, int fileInputIndex)
+    {
+        DomElement? input = fileInputIndex >= 0 && TryParse(pageHtml) is { } root
+            ? Descendants(root).Where(IsFileInput).ElementAtOrDefault(fileInputIndex)
+            : null;
+        return (input?.GetAttribute("id") ?? string.Empty, input?.GetAttribute("name") ?? string.Empty);
+    }
+
+    private static bool IsFileInput(DomElement element) =>
+        string.Equals(element.TagName, "input", StringComparison.OrdinalIgnoreCase) &&
+        string.Equals((element.GetAttribute("type") ?? string.Empty).Trim(), "file", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// What makes a hosted control the same one in a later rendering of the page: its kind, id, name, value,
@@ -639,7 +658,7 @@ internal sealed class HtmlFormControlHost
         };
 
         button.Clicked += (_, _) =>
-            FilePickRequested?.Invoke(this, new HtmlFilePickEventArgs(id, name, allowsMultiple, fileInputIndex));
+            FilePickRequested?.Invoke(this, new HtmlFilePickEventArgs(id, name, allowsMultiple, fileInputIndex) { Control = button });
         _filePickers.Add(new FilePicker(id, name, allowsMultiple, button));
         return button;
     }
@@ -852,9 +871,10 @@ internal sealed class HtmlFormControlHost
     private sealed record FilePicker(string Id, string Name, bool AllowsMultiple, StandardButton Button);
 }
 
-/// <summary>Identifies the file control the user activated.</summary>
+/// <summary>The file input a file is to be chosen for: the control the user activated, or the input the page asked for.</summary>
 internal sealed class HtmlFilePickEventArgs(string controlId, string controlName, bool allowsMultiple, int fileInputIndex = -1) : EventArgs
 {
+    /// <summary>The input's id in the page as the window has it, which can be a synthetic one; empty when it has none.</summary>
     public string ControlId { get; } = controlId;
 
     public string ControlName { get; } = controlName;
@@ -862,8 +882,23 @@ internal sealed class HtmlFilePickEventArgs(string controlId, string controlName
     /// <summary>Whether the control accepts more than one file, so picks accumulate.</summary>
     public bool AllowsMultiple { get; } = allowsMultiple;
 
-    /// <summary>The input's place among the page's file inputs, counted in tree order; -1 when unknown.</summary>
+    /// <summary>
+    /// The number the page's answer goes by: the input's place among the page's file inputs, counted in tree
+    /// order, or -1 for one that is not in the page (<see cref="FilePickRequest.FileInputIndex"/>).
+    /// </summary>
     public int FileInputIndex { get; } = fileInputIndex;
+
+    /// <summary>The input's <c>accept</c>, as the page wrote it; empty for none.</summary>
+    public string Accept { get; init; } = string.Empty;
+
+    /// <summary>The files the page's input holds, which one more for an input that takes several is added to.</summary>
+    public IReadOnlyList<ChosenFile> Held { get; init; } = [];
+
+    /// <summary>The page that asked, for as long as it is the one on screen; null for a page whose scripts do not run.</summary>
+    public InteractiveSession? Page { get; init; }
+
+    /// <summary>The control the user activated; null when the page asked.</summary>
+    public UiElement? Control { get; init; }
 }
 
 /// <summary>The user chose exactly the options <see cref="OptionIndexes"/> of the page's multiple select <see cref="SelectIndex"/>, counted in tree order.</summary>
