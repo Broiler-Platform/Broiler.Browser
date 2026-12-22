@@ -21,7 +21,7 @@ public sealed class PageAnalysisTests : IDisposable
           body { font-family: 'Definitely Missing Font', serif; }
           #wide { width: 3000px; height: 10px; }
           .broken { colr: red; }
-          input:read-write { outline: 1px dotted; }
+          button:-webkit-whatever { outline: 1px dotted; }
           .glass { backdrop-filter: blur(4px); }
         </style>
         </head>
@@ -157,7 +157,7 @@ public sealed class PageAnalysisTests : IDisposable
         Assert.Contains(titles, static t => t.Contains("colr", StringComparison.Ordinal));
         Assert.Contains(titles, static t => t.Contains("Definitely Missing Font", StringComparison.Ordinal));
         Assert.Contains(titles, static t => t.Contains("end tag(s) that match no open element", StringComparison.Ordinal) && t.Contains("</span>", StringComparison.Ordinal));
-        Assert.Contains(titles, static t => t.Contains("guesses at", StringComparison.Ordinal) && t.Contains(":read-write", StringComparison.Ordinal));
+        Assert.Contains(titles, static t => t.Contains("guesses at", StringComparison.Ordinal) && t.Contains(":-webkit-whatever", StringComparison.Ordinal));
         Assert.Contains(titles, static t => t.Contains("layout does not apply", StringComparison.Ordinal) && t.Contains("backdrop-filter", StringComparison.Ordinal));
         Assert.Contains(titles, static t => t.Contains("renderer reported", StringComparison.Ordinal) && t.Contains("Failed extract image from inline data", StringComparison.Ordinal));
     }
