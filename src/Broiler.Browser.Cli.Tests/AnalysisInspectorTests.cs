@@ -86,14 +86,14 @@ public sealed class AnalysisInspectorTests
     }
 
     /// <summary>
-    /// normalize.css's focus ring: a vendor-prefixed pseudo-class, which Broiler.CSS guesses matches
-    /// every element, so every button gets the outline. Each kind is reported with the first rule's place.
+    /// A pseudo-class Broiler.CSS does not model yet, which it guesses matches every element, so a read-only
+    /// field gets the outline too. Each kind is reported with the first rule's place.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void A_Selector_The_Engine_Does_Not_Model_Is_Named_With_Its_Place()
     {
         const string Css = "p { color: red; }\n" +
-            "button:-moz-focusring,\n[type=\"button\"]:-moz-focusring { outline: 1px dotted; }\n" +
+            "input:read-write,\ntextarea:read-write { outline: 1px dotted; }\n" +
             "@media screen { input::placeholder { color: gray; } }\n" +
             "a:hover, p:bogus { color: blue; }\n";
 
@@ -104,10 +104,10 @@ public sealed class AnalysisInspectorTests
             requestedFonts: new Dictionary<string, int>());
 
         Assert.Equal(
-            ["guessed :-moz-focusring ×2 site.css 2:1", "unstyled pseudo-element ::placeholder ×1 site.css 4:17",
+            ["guessed :read-write ×2 site.css 2:1", "unstyled pseudo-element ::placeholder ×1 site.css 4:17",
              "invalid :bogus ×1 site.css 5:1", "interactive :hover ×1 site.css 5:1"],
             report.SelectorGaps.Select(static g => $"{g.Kind} {g.Part} ×{g.Selectors} {g.FirstSource}"));
-        Assert.Equal("button:-moz-focusring", report.SelectorGaps[0].Example);
+        Assert.Equal("input:read-write", report.SelectorGaps[0].Example);
     }
 
     [Theory(Timeout = 600000)]
