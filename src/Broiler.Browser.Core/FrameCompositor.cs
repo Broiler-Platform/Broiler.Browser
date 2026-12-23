@@ -68,8 +68,9 @@ internal sealed class FrameCompositor : IDisposable
     private readonly int _depth;
     private List<Frame> _frames = [];
 
-    /// <summary>The page layout the frames were last brought in line with.</summary>
+    /// <summary>The page layout the frames were last brought in line with, and what the wheel had moved since that.</summary>
     private Fragment? _tree;
+    private WheelShift? _shift;
 
     public FrameCompositor(ContentContainerFactory createContainer)
         : this(createContainer, depth: 0)
@@ -95,18 +96,31 @@ internal sealed class FrameCompositor : IDisposable
     /// <remarks>
     /// Nothing is done when the page has not been laid out again since the last call and the render
     /// lists are still there: the page's render list is rebuilt for a scroll as well, and a scroll
-    /// moves the frames without changing anything in them.
+    /// moves the frames without changing anything in them. When the wheel has moved the document of one, that alone
+    /// is drawn again.
     /// </remarks>
-    public void Update(IBroilerRenderer renderer, HtmlContainer page)
+    /// <param name="shift">What the wheel has moved since the page was laid out: the document of a frame, if anything here.</param>
+    public void Update(IBroilerRenderer renderer, HtmlContainer page, WheelShift? shift = null)
     {
         ArgumentNullException.ThrowIfNull(renderer);
         ArgumentNullException.ThrowIfNull(page);
 
+        shift = shift is { IsFrame: true } ? shift : null;
         var tree = _depth < MaxDepth ? page.LatestFragmentTree : null;
         if (ReferenceEquals(tree, _tree) && IsBuilt)
+        {
+            if (shift != _shift)
+            {
+                _shift = shift;
+                foreach (var frame in _frames)
+                    frame.MoveTo(renderer, ShiftOf(frame));
+            }
+
             return;
+        }
 
         _tree = tree;
+        _shift = shift;
         var found = new List<(Fragment Fragment, RectangleF Box)>();
         if (tree is not null)
             Collect(tree, found);
@@ -128,9 +142,14 @@ internal sealed class FrameCompositor : IDisposable
 
             frame ??= new Frame(new FrameCompositor(_createContainer, _depth + 1));
             if (TryUpdate(frame, renderer, page, fragment, box))
+            {
+                frame.MoveTo(renderer, ShiftOf(frame));
                 next.Add(frame);
+            }
             else
+            {
                 frame.Dispose();
+            }
         }
 
         foreach (var stale in previous)
@@ -138,6 +157,11 @@ internal sealed class FrameCompositor : IDisposable
 
         _frames = next;
     }
+
+    /// <summary>Whether one of the page's frames shows its document where <paramref name="shift"/> moved that.</summary>
+    public bool Has(WheelShift shift) => _frames.Exists(frame => shift.IsAt(frame.Box));
+
+    private PointF ShiftOf(Frame frame) => _shift is { } shift && shift.IsAt(frame.Box) ? shift.By : PointF.Empty;
 
     /// <summary>
     /// Appends every frame to <paramref name="target"/>, in the page's layout coordinates shifted by
@@ -226,6 +250,28 @@ internal sealed class FrameCompositor : IDisposable
 
         public bool IsBuilt => _renderList is not null && nested.IsBuilt;
 
+        /// <summary>Where the page shows the document, in its layout coordinates.</summary>
+        public RectangleF Box => _box;
+
+        /// <summary>Draws the document moved by <paramref name="shift"/> from where it was laid out, as a view that scrolls does.</summary>
+        public void MoveTo(IBroilerRenderer renderer, PointF shift)
+        {
+            if (_container is not { } container || container.ScrollOffset == shift)
+                return;
+
+            container.ScrollOffset = shift;
+            Draw(renderer, container);
+        }
+
+        private void Draw(IBroilerRenderer renderer, HtmlContainer container)
+        {
+            _renderList?.Dispose();
+            _renderList = HtmlGraphicsRenderListBuilder.Build(
+                renderer,
+                container.CreateDisplayList(),
+                new RectangleF(PointF.Empty, _box.Size));
+        }
+
         public bool TryUpdate(
             IBroilerRenderer renderer,
             HtmlContainer page,
@@ -268,11 +314,9 @@ internal sealed class FrameCompositor : IDisposable
             }
 
             ReleaseRenderList();
-            _renderList = HtmlGraphicsRenderListBuilder.Build(
-                renderer,
-                container.CreateDisplayList(),
-                new RectangleF(PointF.Empty, box.Size));
             _box = box;
+            container.ScrollOffset = PointF.Empty;
+            Draw(renderer, container);
             nested.Update(renderer, container);
             return true;
         }
@@ -286,8 +330,8 @@ internal sealed class FrameCompositor : IDisposable
             target.PushClip(new BRect(0, 0, _box.Width, _box.Height));
             RenderListReplay.Replay(target, _renderList.RenderList.Commands);
 
-            // A frame does not scroll, so the frames inside it sit where its own layout put them.
-            nested.Replay(target, PointF.Empty);
+            // The frames inside it sit where its own layout put them, which has it scrolled, but for what the wheel did since.
+            nested.Replay(target, _container?.ScrollOffset ?? PointF.Empty);
             target.PopClip();
             target.PopTransform();
         }

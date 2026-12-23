@@ -71,6 +71,9 @@ internal sealed class TestWindow : IDisposable
     /// <summary>The controls the window draws over the page's own.</summary>
     public IReadOnlyList<UiElement> HostedControls => _app.HostedControls;
 
+    /// <summary>The page as it was laid out last: another one after every layout.</summary>
+    public object? PageLayout => _app.PageLayout;
+
     /// <summary>Answers the window's file dialog in its place: the path chosen, or null for a cancelled one.</summary>
     public Func<HtmlFilePickEventArgs, string?>? ChooseFile
     {
@@ -249,13 +252,20 @@ internal sealed class TestWindow : IDisposable
     /// Turns the mouse wheel by <paramref name="notches"/> over (<paramref name="x"/>, <paramref name="y"/>) in the
     /// window: a negative turn scrolls the page down.
     /// </summary>
-    public void Wheel(double x, double y, double notches) =>
+    public void Wheel(double x, double y, double notches, MouseWheelAxis axis = MouseWheelAxis.Vertical) =>
         _app.Dispatch(UiInputEvent.FromMouseWheel(new MouseWheelEvent(
             NextHeader("test-pointer"),
             InputPoint.ClientDeviceIndependentPixels(x, y),
             MouseButtons.None,
-            MouseWheelAxis.Vertical,
+            axis,
             notches)));
+
+    /// <summary>Waits until the wheel has come to rest, and paints what the page makes of it.</summary>
+    public void LetTheWheelRest()
+    {
+        Thread.Sleep(BrowserApp.WheelRunMilliseconds + 200);
+        Settle();
+    }
 
     /// <summary>Paints what is pending, as a window does when it was invalidated, without stepping the page.</summary>
     public void Paint()

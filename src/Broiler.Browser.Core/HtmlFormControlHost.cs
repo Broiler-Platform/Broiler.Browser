@@ -78,6 +78,10 @@ internal sealed class HtmlFormControlHost
     private readonly Dictionary<string, List<ToggleIdentity>> _radioMembers = new(StringComparer.Ordinal);
     private readonly List<FilePicker> _filePickers = [];
 
+    // What the page's boxes do to each control, by the layout and the shift that are _clipsOf.
+    private readonly Dictionary<HostedToggle, OverflowClip.Effect> _clips = [];
+    private (Broiler.Layout.IR.Fragment? Page, WheelShift? Shift) _clipsOf;
+
     /// <summary>
     /// Set while <see cref="Sync"/> sets the controls to the page's state, so a control changed to show what the
     /// page did does not report it back as the user's choice.
@@ -260,11 +264,12 @@ internal sealed class HtmlFormControlHost
     {
         foreach (HostedToggle hosted in _hosted)
         {
-            _owner.RemoveChild(hosted.Control);
-            hosted.Control.Dispose();
+            _owner.RemoveChild(hosted.Frame);
+            hosted.Frame.Dispose();
         }
 
         _hosted.Clear();
+        _clips.Clear();
         _radioGroups.Clear();
         _radioMembers.Clear();
         _filePickers.Clear();
@@ -272,12 +277,21 @@ internal sealed class HtmlFormControlHost
 
     /// <summary>
     /// Places every hosted control over its element for the current viewport
-    /// transform, hiding those that are scrolled out of view or no longer laid out.
+    /// transform, hiding those that are scrolled out of view or no longer laid out: out of the window,
+    /// or out of a box of the page, which cuts off one that is partly out of it.
     /// </summary>
-    public void UpdateViewport(HtmlContainer? container, BRect viewportBounds, double zoom, double scrollY)
+    /// <param name="shift">What the wheel has moved on the page since its last layout, and what is in it with that.</param>
+    public void UpdateViewport(HtmlContainer? container, BRect viewportBounds, double zoom, double scrollY, WheelShift? shift = null)
     {
         if (_hosted.Count == 0)
             return;
+
+        // What the page's boxes show changes with its layout, and with what the wheel moves.
+        if (!ReferenceEquals(container?.LatestFragmentTree, _clipsOf.Page) || shift != _clipsOf.Shift)
+        {
+            _clipsOf = (container?.LatestFragmentTree, shift);
+            _clips.Clear();
+        }
 
         foreach (HostedToggle hosted in _hosted)
         {
@@ -287,28 +301,33 @@ internal sealed class HtmlFormControlHost
 
             if (rect is not { Width: > 0, Height: > 0 } box)
             {
-                hosted.Control.Visibility = UiVisibility.Collapsed;
+                hosted.Frame.Hide();
                 continue;
             }
 
-            BRect target = new(
-                viewportBounds.Left + (box.X * zoom),
-                viewportBounds.Top + (box.Y * zoom) - scrollY,
-                box.Width * zoom,
-                box.Height * zoom);
+            if (!_clips.TryGetValue(hosted, out OverflowClip.Effect around))
+                _clips[hosted] = around = OverflowClip.Around(_clipsOf.Page, box, shift);
 
-            if (target.Intersect(viewportBounds).IsEmpty)
+            box.Offset(around.Moved);
+            BRect target = InWindow(box, viewportBounds, zoom, scrollY);
+            BRect? clip = around.Shown is { } part ? InWindow(part, viewportBounds, zoom, scrollY) : null;
+            if (target.Intersect(viewportBounds).IsEmpty || !HostedControlFrame.IsInView(target, clip))
             {
-                hosted.Control.Visibility = UiVisibility.Collapsed;
+                hosted.Frame.Hide();
                 continue;
             }
 
-            hosted.Control.Visibility = UiVisibility.Visible;
             ApplyMarkSize(hosted.Control, target);
-            hosted.Control.Measure(target.Size);
-            hosted.Control.Arrange(target);
+            hosted.Frame.Show(target, clip);
         }
     }
+
+    /// <summary>Where the window draws <paramref name="box"/> of the page's layout.</summary>
+    internal static BRect InWindow(RectangleF box, BRect viewportBounds, double zoom, double scrollY) => new(
+        viewportBounds.Left + (box.X * zoom),
+        viewportBounds.Top + (box.Y * zoom) - scrollY,
+        box.Width * zoom,
+        box.Height * zoom);
 
     private void Add(ControlSite site)
     {
@@ -373,9 +392,9 @@ internal sealed class HtmlFormControlHost
         // follows the page's scripts as they disable it or enable it again. It was always enabled, so
         // the disabled radios of reCAPTCHA's demo form were drawn live and could be ticked.
         SetEnabled(control, !IsActuallyDisabled(element));
-        control.Visibility = UiVisibility.Collapsed;
-        _owner.AddChild(control);
-        _hosted.Add(new HostedToggle(id, control, Shape(site), markup =>
+        HostedControlFrame frame = new(control);
+        _owner.AddChild(frame);
+        _hosted.Add(new HostedToggle(id, control, frame, Shape(site), markup =>
         {
             apply(markup);
             SetEnabled(control, !IsActuallyDisabled(markup));
@@ -839,7 +858,7 @@ internal sealed class HtmlFormControlHost
 
     /// <param name="Shape">What makes it the same control in a later rendering of the page (<see cref="Shape(ControlSite)"/>).</param>
     /// <param name="Apply">Sets it to the state an element of a later rendering has.</param>
-    private sealed record HostedToggle(string ElementId, UiElement Control, string Shape, Action<DomElement> Apply);
+    private sealed record HostedToggle(string ElementId, UiElement Control, HostedControlFrame Frame, string Shape, Action<DomElement> Apply);
 
     /// <summary>A control of the page to host.</summary>
     /// <param name="PageIndex">For a select, its place among the page's selects; for a file input, among its file inputs.</param>

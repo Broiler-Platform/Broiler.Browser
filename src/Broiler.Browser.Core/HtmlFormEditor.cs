@@ -55,16 +55,20 @@ internal sealed class HtmlFormEditor
 
     private readonly UiElement _owner;
     private readonly StandardEdit _edit;
+    private readonly HostedControlFrame _frame;
     private HtmlContainer? _container;
     private PointF _anchor;
     private RectangleF _documentRect;
+
+    // What the page's boxes do to the field, by the layout, the place in it and the shift that are _aroundOf.
+    private OverflowClip.Effect _around;
+    private (Broiler.Layout.IR.Fragment? Page, RectangleF Place, WheelShift? Shift) _aroundOf;
 
     public HtmlFormEditor(UiElement owner)
     {
         _owner = owner ?? throw new ArgumentNullException(nameof(owner));
         _edit = new StandardEdit
         {
-            Visibility = UiVisibility.Collapsed,
             Font = new BFontStyle(UaInputFontFamily, UaInputFontSize),
             Background = BColor.White,
             BorderColor = UaInputBorder,
@@ -74,7 +78,8 @@ internal sealed class HtmlFormEditor
             CornerRadius = 0,
         };
         _edit.Submitted += (_, _) => Submit();
-        _owner.AddChild(_edit);
+        _frame = new HostedControlFrame(_edit);
+        _owner.AddChild(_frame);
     }
 
     /// <summary>Raised after <see cref="Commit"/> wrote a value back into the document.</summary>
@@ -157,6 +162,7 @@ internal sealed class HtmlFormEditor
         _edit.IsPassword = string.Equals(field.Type, "password", StringComparison.OrdinalIgnoreCase);
         _edit.Text = field.Value;
         _edit.SetSelection(_edit.Text.Length, 0);
+        _frame.Visibility = UiVisibility.Visible;
         _edit.Visibility = UiVisibility.Visible;
         IsActive = true;
         return true;
@@ -218,12 +224,23 @@ internal sealed class HtmlFormEditor
         _edit.SetSelection(text.Length, 0);
     }
 
+    /// <summary>Follows the field to <paramref name="documentRect"/>: the box that it is in has scrolled.</summary>
+    public void MoveTo(RectangleF documentRect)
+    {
+        if (!IsActive || documentRect.Width <= 0 || documentRect.Height <= 0)
+            return;
+
+        _documentRect = documentRect;
+        _anchor = new PointF(documentRect.X + (documentRect.Width / 2f), documentRect.Y + (documentRect.Height / 2f));
+    }
+
     /// <summary>
     /// Places the hosted control over its field for the current viewport transform.
     /// <paramref name="scrollY"/> is the viewport's scroll position in viewport
     /// units, matching the transform the renderer's display list is replayed under.
     /// </summary>
-    public void UpdateViewport(BRect viewportBounds, double zoom, double scrollY)
+    /// <param name="shift">What the wheel has moved on the page since its last layout, and the field with that when it is in it.</param>
+    public void UpdateViewport(BRect viewportBounds, double zoom, double scrollY, WheelShift? shift = null)
     {
         if (!IsActive)
             return;
@@ -234,25 +251,26 @@ internal sealed class HtmlFormEditor
             return;
         }
 
-        BRect target = new(
-            viewportBounds.Left + (_documentRect.X * zoom),
-            viewportBounds.Top + (_documentRect.Y * zoom) - scrollY,
-            _documentRect.Width * zoom,
-            _documentRect.Height * zoom);
+        var state = (_container?.LatestFragmentTree, _documentRect, shift);
+        if (state != _aroundOf)
+            (_aroundOf, _around) = (state, OverflowClip.Around(_container?.LatestFragmentTree, _documentRect, shift));
 
-        // A field scrolled out of view must neither paint nor swallow pointer input.
-        if (target.Intersect(viewportBounds).IsEmpty)
+        RectangleF field = _documentRect;
+        field.Offset(_around.Moved);
+        BRect target = HtmlFormControlHost.InWindow(field, viewportBounds, zoom, scrollY);
+        BRect? clip = _around.Shown is { } part ? HtmlFormControlHost.InWindow(part, viewportBounds, zoom, scrollY) : null;
+
+        // A field scrolled out of view, or out of the box it is in, must neither paint nor swallow pointer input.
+        if (target.Intersect(viewportBounds).IsEmpty || !HostedControlFrame.IsInView(target, clip))
         {
             Hide();
             return;
         }
 
-        _edit.Visibility = UiVisibility.Visible;
         _edit.Font = new BFontStyle(UaInputFontFamily, UaInputFontSize * zoom);
         _edit.PaddingX = UaInputPaddingX * zoom;
         _edit.PaddingY = UaInputPaddingY * zoom;
-        _edit.Measure(target.Size);
-        _edit.Arrange(target);
+        _frame.Show(target, clip);
     }
 
     private void Reset()
@@ -277,7 +295,7 @@ internal sealed class HtmlFormEditor
     private void Hide()
     {
         _edit.CloseContextMenu();
-        _edit.Visibility = UiVisibility.Collapsed;
+        _frame.Hide();
     }
 }
 

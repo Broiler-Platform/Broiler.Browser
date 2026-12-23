@@ -175,6 +175,30 @@ user has left it wrong.
   (`ScrollViewportTo`), so its `scrollY` and its geometry answer for what is on screen. The page hears
   that `scroll` in a task, queued when the frame that reported the scroll is drawn, so `RenderFrame`
   arms the tick for it; nothing else would step it before the next input.
+- **The wheel is the page's first.** Every turn scrolled the view, whatever was under the pointer, so
+  nobody could scroll a list, a chat or a frame. The page now hears the turn and may cancel it, and
+  the innermost box or frame under the pointer scrolls that can go that way
+  (`InteractiveSession.DispatchWheel`). The view scrolls by what that leaves
+  (`WheelInputResult.PageDeltaY`), which is nothing on a page whose `overflow` is `hidden`. The
+  window says which turns belong together (`WheelInput.Continues`), as Chromium has it: within half a
+  second and 10 pixels, with the same keys held. Such a run stays with what it began with, so a list
+  that comes to its end does not take the page along, and a page on its way is not held up by a list.
+  Once the wheel has rested the page hears what is under the pointer now (`EndWheelRun`), but on a
+  large page only with the next move. A page without scripts gets a realm for this when it may have a
+  box that scrolls.
+- **What the wheel scrolled is on screen before the page is laid out for it.** To show a box where it
+  is scrolled to takes the page's markup, a parse and a layout: 0.6 seconds on a page of 3,000
+  elements, and 4 on one of 10,000, for every turn. So the page says what part of it has moved, when
+  that is all that a turn changed (`WheelInputResult.Scrolled`), and the window draws that part
+  moved, out of the layout that it has (`WheelShift`), in some 10 milliseconds, or 50 on the larger
+  of the two. The page is laid out again when anything else on it changes, for a press, which looks
+  for its link or its field in the layout, and to print it. What is selected stays selected until
+  then. Whatever else asks the layout for something by its place on the screen while a shift is on
+  has to go by `InLayout`.
+- **The controls that the window draws itself end where their box does** (`OverflowClip`,
+  `HostedControlFrame`). A checkbox or a drop-down in a box that scrolls was drawn, and could be
+  pressed, below the box while it was still out of view there. Now that a wheel moves them, they
+  would have come out at the top as well.
 - **History.** The window remembers every page it has shown, fragment included, for as long as it is
   open, and writes it nowhere. The renderer asks it about each link (`VisitedLinkPredicate`), so a
   link to one of them takes its `:visited` colours — only colours, as in a browser, and never where

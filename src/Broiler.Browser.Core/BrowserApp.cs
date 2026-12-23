@@ -43,6 +43,12 @@ internal sealed partial class BrowserApp : IDisposable
 {
     private const double AnimationIntervalMs = 16;
 
+    /// <summary>
+    /// How long after a turn of the wheel the next one goes on with it (<see cref="WheelInput.Continues"/>), as in
+    /// Chromium. After that the wheel has come to rest.
+    /// </summary>
+    internal const int WheelRunMilliseconds = 500;
+
     private readonly BrowserUiHost _host;
     private readonly Func<IBroilerRenderer?> _getRenderer;
     private readonly Action<bool> _setAnimationActive;
@@ -291,6 +297,9 @@ internal sealed partial class BrowserApp : IDisposable
     /// <summary>The controls the window draws over the page's selects, check boxes, radio buttons and file inputs.</summary>
     internal IReadOnlyList<UiElement> HostedControls => _viewport.HostedControls;
 
+    /// <summary>The page as it was laid out last: another one after every layout.</summary>
+    internal Broiler.Layout.IR.Fragment? PageLayout => _viewport.PageLayout;
+
     /// <summary>The address the window shows.</summary>
     internal string AddressText => _address.Text;
 
@@ -315,11 +324,33 @@ internal sealed partial class BrowserApp : IDisposable
             _host.RequestInvalidate();
 
         // A move is page input too: a hover handler can start a timer, or navigate; and so is a key.
-        if (input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove
+        if (input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove or UiInputEventKind.PointerWheel
             or UiInputEventKind.KeyboardKey or UiInputEventKind.TextInput)
         {
             AfterPageInput();
         }
+
+        if (input.Kind == UiInputEventKind.PointerWheel)
+            EndWheelRunLater();
+    }
+
+    // Which turn of the wheel the last one was.
+    private int _wheelTurn;
+
+    /// <summary>
+    /// Once the wheel has come to rest, tells the page what the pointer is over now (<see cref="BrowserViewport.EndWheelRun"/>).
+    /// </summary>
+    private void EndWheelRunLater()
+    {
+        int turn = ++_wheelTurn;
+        _ = Task.Delay(WheelRunMilliseconds).ContinueWith(_ => _host.Post(() =>
+        {
+            if (turn != _wheelTurn || _isShuttingDown || !_viewport.EndWheelRun())
+                return;
+
+            _host.RequestInvalidate();
+            AfterPageInput();
+        }), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     /// <summary>
@@ -1316,7 +1347,8 @@ internal sealed partial class BrowserApp : IDisposable
     /// <c>onmouseenter</c>, an <c>onfocus</c> -- or frames, whose own scripts run only in a page that
     /// has one. Without a session nothing the user does reaches either. A form gets one too: a press on
     /// its submit button submits through the page (the renderer reports no submit control as a link),
-    /// so on a page with no script at all clicking one did nothing.
+    /// so on a page with no script at all clicking one did nothing. So does a page that may have a box to
+    /// scroll, by its own styles or by a sheet it links: the wheel scrolls that through the page.
     /// </summary>
     internal static Broiler.HtmlBridge.Scripting.PageContent WithRealmForInlineHandlers(Broiler.HtmlBridge.Scripting.PageContent content) =>
         content.Scripts.Count == 0 && content.DeferredScripts.Count == 0 && content.ModuleRoots.Count == 0 &&
@@ -1325,7 +1357,7 @@ internal sealed partial class BrowserApp : IDisposable
             : content;
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"<[^>]*\son(?:click|dblclick|auxclick|contextmenu|mouse[a-z]+|pointer[a-z]+|focus(?:in|out)?|blur|change|input)\s*=|<i?frame[\s>]|<form[\s>]",
+        @"<[^>]*\son(?:click|dblclick|auxclick|contextmenu|mouse[a-z]+|pointer[a-z]+|wheel|scroll|focus(?:in|out)?|blur|change|input)\s*=|<i?frame[\s>]|<form[\s>]|overflow[a-z-]*\s*:|<link\s[^>]*stylesheet|@import",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex ScriptWithoutScripts();
 
@@ -2452,6 +2484,30 @@ internal sealed partial class BrowserApp : IDisposable
         private int _heldButtons;
         private PointF? _lastMovePoint;
 
+        /// <summary>A turn of the wheel goes on with the last one while the pointer is this close to where the first was, in the window's pixels.</summary>
+        private const double WheelRunDistance = 10;
+
+        // The run of turns that the last one belongs to: when that was, and where the first one was, with which keys.
+        // It is over when the page was to scroll and was at its end.
+        private bool _wheelRunIsOn;
+        private long _lastWheelTicks;
+        private BPoint _wheelRunStart;
+        private KeyboardModifierState _wheelRunModifiers;
+
+        // Where the pointer was at the last turn, until the page hears of it again.
+        private PointF? _wheelPoint;
+
+        /// <summary>A page that is drawn with more commands than this takes half a second to lay out again, or more (measured).</summary>
+        private const int LargePage = 6000;
+
+        // Whether a turn did something on the page that is not on screen yet, and what is on screen without the page
+        // having been laid out for it.
+        private bool _wheelScrollToShow;
+        private WheelShift? _wheelShift;
+
+        // Whether a turn has scrolled something since the field editor was last put over its field.
+        private bool _wheelMovedEditor;
+
         // Whether the page cancelled the key that is down, which keeps what it types from being typed.
         private bool _keyTextSuppressed;
 
@@ -2556,6 +2612,8 @@ internal sealed partial class BrowserApp : IDisposable
         /// <summary>The controls drawn over the page's own.</summary>
         internal IReadOnlyList<UiElement> HostedControls => _controlHost.Controls;
 
+        internal Broiler.Layout.IR.Fragment? PageLayout => _container.LatestFragmentTree;
+
         /// <summary>Raised when a hosted file control was activated; the shell shows the dialog.</summary>
         public event EventHandler<HtmlFilePickEventArgs>? FilePickRequested;
 
@@ -2642,6 +2700,11 @@ internal sealed partial class BrowserApp : IDisposable
             _viewScrollReported = 0;
             _pendingFragment = null;
             _viewportZoom = 1f;
+            _wheelRunIsOn = false;
+            _wheelPoint = null;
+            _wheelScrollToShow = false;
+            _wheelMovedEditor = false;
+            _wheelShift = null;
             MarkLayoutDirty();
         }
 
@@ -2651,7 +2714,8 @@ internal sealed partial class BrowserApp : IDisposable
                 return false;
 
             string? html = _interactiveSession.Step();
-            ApplyPageDocument(html);
+            if (_wheelShift is null || !IsOnScreen(_interactiveSession))
+                ApplyPageDocument(html);
 
             // The session stays when nothing is left to step: the page's scripts live on in it, for
             // the next thing the user does to the page.
@@ -2670,18 +2734,26 @@ internal sealed partial class BrowserApp : IDisposable
         /// </remarks>
         private void ApplyPageDocument(string? html)
         {
-            _appliedRenderVersion = _interactiveSession?.RenderVersion ?? 0;
-            if (string.IsNullOrWhiteSpace(html))
-                return;
-
+            long version = _interactiveSession?.RenderVersion ?? 0;
             long contentVersion = _interactiveSession?.RenderContentVersion ?? 0;
             // The range belongs to the current layout. Defer hover and focus restyling while it
-            // is selected, but apply changes to page content immediately.
-            if (contentVersion == _appliedRenderContentVersion &&
-                _container.GetSelectedText() is { Length: > 0 })
+            // is selected, but apply changes to page content immediately. What the wheel has moved is
+            // on screen with the range.
+            bool isRestyle = contentVersion == (_wheelShift?.ContentVersion ?? _appliedRenderContentVersion);
+            if (string.IsNullOrWhiteSpace(html) ||
+                (isRestyle && _container.GetSelectedText() is { Length: > 0 }))
+            {
+                if (_wheelShift is { } shift)
+                    _wheelShift = shift with { RenderVersion = version };
+                else
+                    _appliedRenderVersion = version;
                 return;
+            }
 
+            _appliedRenderVersion = version;
             _appliedRenderContentVersion = contentVersion;
+            _renderDirty |= _wheelShift is not null;
+            _wheelShift = null;
             if (string.Equals(html, _lastAppliedHtml, StringComparison.Ordinal))
                 return;
 
@@ -2697,6 +2769,12 @@ internal sealed partial class BrowserApp : IDisposable
                 _suppressNavigation = false;
             }
 
+            // The field that is being edited goes with the box that the wheel scrolled: what is typed is written where
+            // the editor is.
+            if (_wheelMovedEditor && _formEditor.IsActive && _interactiveSession?.FocusedTextField is { InFrame: false } field)
+                _formEditor.MoveTo(new RectangleF((float)field.X, (float)field.Y, (float)field.Width, (float)field.Height));
+
+            _wheelMovedEditor = false;
             _controlsNeedSync = true;
             MarkLayoutDirty();
         }
@@ -2866,8 +2944,8 @@ internal sealed partial class BrowserApp : IDisposable
 
         private void PlaceHostedControls(BRect viewportBounds)
         {
-            _formEditor.UpdateViewport(viewportBounds, _viewportZoom, _scrollY);
-            _controlHost.UpdateViewport(_container, viewportBounds, _viewportZoom, _scrollY);
+            _formEditor.UpdateViewport(viewportBounds, _viewportZoom, _scrollY, _wheelShift);
+            _controlHost.UpdateViewport(_container, viewportBounds, _viewportZoom, _scrollY, _wheelShift);
         }
 
         /// <summary>
@@ -2939,6 +3017,9 @@ internal sealed partial class BrowserApp : IDisposable
 
             float viewportWidth = (float)Math.Max(0, Bounds.Width);
             float viewportHeight = (float)Math.Max(0, Bounds.Height);
+            if (_heldButtons == 0 && (_layoutDirty || new BSize(viewportWidth, viewportHeight) != _lastLayoutSize))
+                DropWheelShift();
+            ShowWheelScroll();
             EnsureLayout();
 
             FollowPageScroll();
@@ -2950,12 +3031,25 @@ internal sealed partial class BrowserApp : IDisposable
             if (_renderDirty || _renderList is null)
             {
                 _container.ScrollOffset = new PointF(0, -_scrollY / _viewportZoom);
+                Broiler.Layout.IR.DisplayList? display = _container.CreateDisplayList();
+                if (_wheelShift is { IsFrame: false } box)
+                    display = box.ApplyTo(display, _container.ScrollOffset);
+                else if (_wheelShift is { } frame && !_frames.Has(frame))
+                    display = null;
+
+                // What the wheel has moved is not to be found in the page as it is drawn.
+                if (display is null)
+                {
+                    DropWheelShift();
+                    return BuildHtmlRenderList(renderer);
+                }
+
                 DisposeRenderList();
                 _renderList = HtmlGraphicsRenderListBuilder.Build(
                     renderer,
-                    _container.CreateDisplayList(),
+                    display,
                     new RectangleF(0, 0, viewportWidth, viewportHeight));
-                _frames.Update(renderer, _container);
+                _frames.Update(renderer, _container, _wheelShift);
                 _renderDirty = false;
             }
 
@@ -3019,6 +3113,11 @@ internal sealed partial class BrowserApp : IDisposable
 
             if (input.MouseButtonTransition == MouseButtonTransition.Down)
             {
+                // The window looks for what it does with the press in the page as it was laid out. For another
+                // button than the left one what is selected stays selected, as for the menu.
+                if (left || _container.GetSelectedText() is not { Length: > 0 })
+                    LayOutWheelScroll();
+
                 // The page hears the press first, a press on a text field included -- it sees the field
                 // focused -- and a press it cancels neither edits a field nor starts a selection.
                 _heldButtons |= ButtonMask(input.MouseButton);
@@ -3048,7 +3147,7 @@ internal sealed partial class BrowserApp : IDisposable
                 if (!cancelled)
                 {
                     if (!right)
-                        _container.HandleMouseDown(point, left);
+                        _container.HandleMouseDown(InLayout(point), left);
                     if (left)
                         Session?.CaptureInput(this);
                 }
@@ -3079,7 +3178,7 @@ internal sealed partial class BrowserApp : IDisposable
                 try
                 {
                     if (!right)
-                        _container.HandleMouseUp(point, left);
+                        _container.HandleMouseUp(InLayout(point), left);
                 }
                 finally
                 {
@@ -3091,7 +3190,7 @@ internal sealed partial class BrowserApp : IDisposable
                 ApplyPageDocument(_interactiveSession?.CurrentHtml());
                 if (right && wasDown && (_heldButtons & ButtonMask(MouseButton.Left)) == 0 &&
                     !cancelled && Bounds.Contains(input.Position))
-                    OpenHtmlMenu(input.Position, point);
+                    OpenHtmlMenu(input.Position, InLayout(point));
                 InvalidateRenderedContent();
                 return true;
             }
@@ -3108,6 +3207,7 @@ internal sealed partial class BrowserApp : IDisposable
             if (_interactiveSession is not { } session)
                 return false;
 
+            _wheelPoint = null;
             int button = input.MouseButton switch
             {
                 MouseButton.Right => 2,
@@ -3570,22 +3670,206 @@ internal sealed partial class BrowserApp : IDisposable
             {
                 _lastMovePoint = point;
                 DeliverPointer(input, point, PointerInputKind.Move);
-                if (_heldButtons == 0 && session.RenderVersion != _appliedRenderVersion)
+                if (_heldButtons == 0 && !IsOnScreen(session))
                     ApplyPageDocument(session.CurrentHtml());
             }
 
-            _container.HandleMouseMove(point, (_heldButtons & ButtonMask(MouseButton.Left)) != 0,
+            _container.HandleMouseMove(InLayout(point), (_heldButtons & ButtonMask(MouseButton.Left)) != 0,
                 (_heldButtons & ButtonMask(MouseButton.Right)) != 0);
             InvalidateRenderedContent();
             return true;
         }
 
+        /// <remarks>
+        /// <para>
+        /// <b>The page has a turn first</b> (<see cref="InteractiveSession.DispatchWheel"/>). Its scripts hear it and may
+        /// cancel it, and the box or the frame under the pointer scrolls for it. The view scrolls by what that leaves.
+        /// Every turn scrolled the view before, whatever was under the pointer, so a list, a chat or a frame could not
+        /// be scrolled at all.
+        /// </para>
+        /// <para>
+        /// <b>What a box scrolled is drawn moved</b> with the next frame (<see cref="WheelShift"/>). When that does not
+        /// show all that the turn did, the page is laid out again for the frame, once for all the turns before it
+        /// (<see cref="ShowWheelScroll"/>).
+        /// </para>
+        /// </remarks>
         private bool HandleWheel(UiInputEvent input)
         {
-            if (input.WheelAxis != MouseWheelAxis.Vertical)
-                return false;
+            bool isVertical = input.WheelAxis == MouseWheelAxis.Vertical;
+            double distance = input.WheelDeltaNotches * (isVertical ? -WheelScrollStep : WheelScrollStep);
+            double pageDistance = isVertical ? distance : 0;
+            if (_interactiveSession is { } page)
+            {
+                long before = page.RenderVersion;
+                bool wasOnScreen = IsOnScreen(page);
+                WheelInputResult result = DeliverWheel(input, page, distance / _viewportZoom, isVertical);
+                pageDistance = result.PageDeltaY * _viewportZoom;
 
-            ScrollBy(-(float)(input.WheelDeltaNotches * WheelScrollStep));
+                // The view does not scroll across.
+                _wheelRunIsOn &= result.PageDeltaX == 0;
+                _wheelMovedEditor |= page.RenderVersion != before;
+                _wheelScrollToShow = !(wasOnScreen && result.Scrolled is { } moved && TryShift(moved, page));
+            }
+            else if (!isVertical)
+            {
+                return false;
+            }
+
+            float scrolledTo = _scrollY;
+            if (pageDistance != 0)
+                ScrollBy((float)pageDistance);
+
+            // A turn that found the page at its end is no run that the next one goes on with.
+            _wheelRunIsOn &= pageDistance == 0 ||
+                Math.Clamp(_scrollY, 0, Math.Max(0, _contentHeight - (float)Bounds.Height)) != scrolledTo;
+            _wheelPoint = ToLocalPoint(input.Position);
+            InvalidateRenderedContent();
+            return true;
+        }
+
+        /// <summary>Whether the window shows the page as it is now: as it was laid out last, or with what the wheel has moved since.</summary>
+        private bool IsOnScreen(InteractiveSession page) =>
+            page.RenderVersion == (_wheelShift?.RenderVersion ?? _appliedRenderVersion);
+
+        /// <summary>Has <paramref name="moved"/> drawn moved, on top of what is already; false when something else is.</summary>
+        private bool TryShift(ScrolledPart moved, InteractiveSession page)
+        {
+            RectangleF part = new((float)moved.X, (float)moved.Y, (float)moved.Width, (float)moved.Height);
+            PointF by = new((float)moved.ByX, (float)moved.ByY);
+            if (_wheelShift is { } shift)
+            {
+                if (shift.IsFrame != moved.IsFrame || !shift.IsAt(part))
+                    return false;
+
+                by = new PointF(by.X + shift.By.X, by.Y + shift.By.Y);
+            }
+
+            _wheelShift = new WheelShift(part, moved.IsFrame, by, page.RenderVersion, page.RenderContentVersion);
+            return true;
+        }
+
+        /// <summary>Delivers a turn of the wheel by <paramref name="distance"/> CSS pixels to the page, and answers how far that leaves the view to scroll.</summary>
+        private WheelInputResult DeliverWheel(UiInputEvent input, InteractiveSession page, double distance, bool isVertical)
+        {
+            long now = Environment.TickCount64;
+            double movedX = input.Position.X - _wheelRunStart.X;
+            double movedY = input.Position.Y - _wheelRunStart.Y;
+            bool continues = _wheelRunIsOn && now - _lastWheelTicks < WheelRunMilliseconds &&
+                input.KeyModifiers == _wheelRunModifiers &&
+                (movedX * movedX) + (movedY * movedY) < WheelRunDistance * WheelRunDistance;
+            if (!continues)
+            {
+                _wheelRunIsOn = true;
+                _wheelRunStart = input.Position;
+                _wheelRunModifiers = input.KeyModifiers;
+            }
+
+            _lastWheelTicks = now;
+            PointF point = ToLocalPoint(input.Position);
+            float scrollY = _scrollY / _viewportZoom;
+            KeyboardModifierState modifiers = input.KeyModifiers;
+            try
+            {
+                return page.DispatchWheel(new WheelInput(point.X, point.Y + scrollY, isVertical ? 0 : distance, isVertical ? distance : 0)
+                {
+                    ScrollY = scrollY,
+                    Continues = continues,
+                    PixelsPerNotch = WheelScrollStep / _viewportZoom,
+                    Buttons = _heldButtons,
+                    CtrlKey = modifiers.HasFlag(KeyboardModifierState.Control),
+                    ShiftKey = modifiers.HasFlag(KeyboardModifierState.Shift),
+                    AltKey = modifiers.HasFlag(KeyboardModifierState.Alt),
+                    MetaKey = modifiers.HasFlag(KeyboardModifierState.LeftWindows) || modifiers.HasFlag(KeyboardModifierState.RightWindows),
+                });
+            }
+            catch (Exception ex)
+            {
+                // A page that fails on the wheel must not keep the user from scrolling it.
+                RenderLogger.LogWarning(LogCategory.JavaScript, "Browser.input", $"Delivering the wheel to the page failed: {ex.Message}", ex);
+                return default(WheelInputResult) with { PageDeltaY = isVertical ? distance : 0 };
+            }
+        }
+
+        /// <summary>Where the page as it was laid out has what is drawn at <paramref name="point"/> of the view.</summary>
+        private PointF InLayout(PointF point)
+        {
+            if (_wheelShift is not { IsFrame: false } shift)
+                return point;
+
+            RectangleF part = shift.Part;
+            part.Offset(0, -_scrollY / _viewportZoom);
+            return part.Contains(point) ? new PointF(point.X - shift.By.X, point.Y - shift.By.Y) : point;
+        }
+
+        /// <summary>Has the page laid out again with the next frame for what the wheel scrolled, which is only drawn moved so far.</summary>
+        private void DropWheelShift()
+        {
+            if (_wheelShift is null)
+                return;
+
+            _wheelShift = null;
+            _wheelScrollToShow = true;
+        }
+
+        /// <summary>
+        /// Has it laid out again at once, for what the window looks for in that; not while a button is held, for another
+        /// layout would lose the press.
+        /// </summary>
+        private void LayOutWheelScroll()
+        {
+            if (_heldButtons != 0)
+                return;
+
+            DropWheelShift();
+            ShowWheelScroll();
+            EnsureLayout();
+            _container.ScrollOffset = new PointF(0, -_scrollY / _viewportZoom);
+        }
+
+        /// <summary>
+        /// Shows what the wheel scrolled on the page, and what the page's scripts did about it, unless that is on screen
+        /// already or a press is held (<see cref="ShowPageIfChanged"/>).
+        /// </summary>
+        private void ShowWheelScroll()
+        {
+            if (!_wheelScrollToShow || _heldButtons != 0)
+                return;
+
+            _wheelScrollToShow = false;
+            if (_interactiveSession is { } page && !IsOnScreen(page))
+                ApplyPageDocument(page.CurrentHtml());
+        }
+
+        /// <summary>
+        /// The wheel has come to rest: the page hears what is under the pointer now, unless that has moved since. It
+        /// went on highlighting what the wheel had scrolled away from there. Answers whether the page was told.
+        /// </summary>
+        /// <remarks>
+        /// A large page is told with the next move of the pointer instead: to draw another highlight there takes longer
+        /// than the user may wait to go on scrolling.
+        /// </remarks>
+        internal bool EndWheelRun()
+        {
+            _wheelRunIsOn = false;
+            if (_wheelPoint is not { } point || _interactiveSession is not { } page || _heldButtons != 0 ||
+                _renderList?.RenderList.Commands.Count > LargePage)
+            {
+                return false;
+            }
+
+            _wheelPoint = null;
+            float scrollY = _scrollY / _viewportZoom;
+            try
+            {
+                page.DispatchPointer(new PointerInput(PointerInputKind.ContentMoved, point.X, point.Y + scrollY) { ScrollY = scrollY });
+            }
+            catch (Exception ex)
+            {
+                RenderLogger.LogWarning(LogCategory.JavaScript, "Browser.input", $"Telling the page what is under the pointer failed: {ex.Message}", ex);
+            }
+
+            _wheelScrollToShow = true;
+            _renderDirty = true;
             return true;
         }
 
@@ -3980,6 +4264,8 @@ internal sealed partial class BrowserApp : IDisposable
         /// </summary>
         public IBPagedDocument CreatePrintDocument(string title, IBrowserRequestTransport network)
         {
+            LayOutWheelScroll();
+
             // The serialization writes no doctype; a standards-mode page laid out again from it would
             // fall into quirks, where the body fills the viewport and the page prints differently.
             string html = GetPageHtml();
@@ -4033,7 +4319,7 @@ internal sealed partial class BrowserApp : IDisposable
         }
 
         internal bool HasSelectableTextAt(BPoint position) =>
-            Bounds.Contains(position) && (_container.IsSelecting || _container.HasSelectableTextAt(ToLocalPoint(position)));
+            Bounds.Contains(position) && (_container.IsSelecting || _container.HasSelectableTextAt(InLayout(ToLocalPoint(position))));
 
         private PointF ToLocalPoint(BPoint point) =>
             new((float)((point.X - Bounds.Left) / _viewportZoom), (float)((point.Y - Bounds.Top) / _viewportZoom));
