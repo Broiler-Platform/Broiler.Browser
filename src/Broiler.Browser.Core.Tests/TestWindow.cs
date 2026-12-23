@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
+using Broiler.Graphics.Imaging;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Rendering;
 using Broiler.Graphics.Text;
@@ -160,6 +162,10 @@ internal sealed class TestWindow : IDisposable
 
         return painting;
     }
+
+    /// <summary>The last frame as the user sees it, with all that is cut off and all that lies over something else.</summary>
+    public BBitmap Picture() =>
+        _renderer.RenderToImage(_frame!, new BSurfaceDescriptor(new BSize(800, 600), 1.0), new BFrameContext(BColor.White));
 
     /// <summary>Whether <paramref name="marker"/> was drawn inside the 600px-tall window.</summary>
     public bool IsInView(string marker) =>

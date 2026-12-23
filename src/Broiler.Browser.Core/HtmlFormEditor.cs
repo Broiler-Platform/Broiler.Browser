@@ -4,6 +4,7 @@ using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Text;
 using Broiler.HTML.Core.Entities;
+using Broiler.Layout.IR;
 using Broiler.UI;
 using Broiler.UI.Edit.Standard;
 using HtmlContainer = Broiler.HTML.Image.HtmlContainer;
@@ -39,8 +40,14 @@ namespace Broiler.Browser;
 /// </para>
 /// <para>
 /// Which controls qualify is the renderer's call — this class hosts whatever
-/// <see cref="HtmlContainer.GetEditableInputAt"/> reports, today the text-like
+/// <see cref="HtmlContainer.GetEditableInputAtDocumentPoint"/> reports, today the text-like
 /// <c>&lt;input&gt;</c> types (text, search, email, url, tel, number, password).
+/// </para>
+/// <para>
+/// The renderer reports a field wherever the layout has it, even where the scrolled box around it
+/// does not show it: a press beside the box edited a field that was out of view, and the overlay
+/// was drawn over what is there. Only a field that is shown at the point is edited, and the overlay
+/// is cut off where the field is (<see cref="DrawnBox"/>).
 /// </para>
 /// </remarks>
 internal sealed class HtmlFormEditor
@@ -55,9 +62,15 @@ internal sealed class HtmlFormEditor
 
     private readonly UiElement _owner;
     private readonly StandardEdit _edit;
+    private readonly HostedControl _host;
     private HtmlContainer? _container;
     private PointF _anchor;
-    private RectangleF _documentRect;
+
+    /// <summary>The field's box, in <see cref="_layout"/>.</summary>
+    private DrawnBox? _box;
+
+    /// <summary>The page's layout when it was last looked at for the field.</summary>
+    private Fragment? _layout;
 
     public HtmlFormEditor(UiElement owner)
     {
@@ -74,7 +87,8 @@ internal sealed class HtmlFormEditor
             CornerRadius = 0,
         };
         _edit.Submitted += (_, _) => Submit();
-        _owner.AddChild(_edit);
+        _host = new HostedControl(_edit);
+        _owner.AddChild(_host);
     }
 
     /// <summary>Raised after <see cref="Commit"/> wrote a value back into the document.</summary>
@@ -124,16 +138,12 @@ internal sealed class HtmlFormEditor
     /// <summary>
     /// Starts editing the form control under <paramref name="viewportPoint"/> (a point in the
     /// viewport's own coordinate space, as produced by the viewport's pointer handling).
-    /// Returns <c>false</c> — leaving any in-progress edit untouched — when the point is not
-    /// over an editable control.
+    /// Returns <c>false</c> — leaving any in-progress edit untouched — when no editable control
+    /// is shown at the point.
     /// </summary>
     public bool TryBegin(HtmlContainer? container, PointF viewportPoint)
     {
-        if (container is null)
-            return false;
-
-        FormInputElementData<RectangleF>? field = container.GetEditableInputAt(viewportPoint);
-        if (field is null)
+        if (container is null || FieldAt(container, viewportPoint) is not var (field, box))
             return false;
 
         // Committing first keeps the previous field's text when the user clicks
@@ -141,14 +151,13 @@ internal sealed class HtmlFormEditor
         if (IsActive)
             Commit();
 
-        RectangleF rect = field.Rectangle;
-        if (rect.Width <= 0 || rect.Height <= 0)
-            return false;
-
         _container = container;
-        _documentRect = rect;
+        _layout = container.LatestFragmentTree;
+        _box = box;
+
         // The write-back is addressed by document point, so anchor on the box's
         // centre: it stays inside the control even after the value changes width.
+        RectangleF rect = field.Rectangle;
         _anchor = new PointF(rect.X + (rect.Width / 2f), rect.Y + (rect.Height / 2f));
 
         FieldId = field.Id;
@@ -157,10 +166,36 @@ internal sealed class HtmlFormEditor
         _edit.IsPassword = string.Equals(field.Type, "password", StringComparison.OrdinalIgnoreCase);
         _edit.Text = field.Value;
         _edit.SetSelection(_edit.Text.Length, 0);
+        _host.Visibility = UiVisibility.Visible;
         _edit.Visibility = UiVisibility.Visible;
         IsActive = true;
         return true;
     }
+
+    /// <summary>
+    /// The editable control that <paramref name="container"/> shows at <paramref name="viewportPoint"/>, the
+    /// last in the document where several are, with its box; null when it shows none there.
+    /// </summary>
+    private static (FormInputElementData<RectangleF> Field, DrawnBox Box)? FieldAt(HtmlContainer container, PointF viewportPoint)
+    {
+        PointF point = new(viewportPoint.X - container.ScrollOffset.X, viewportPoint.Y - container.ScrollOffset.Y);
+        foreach (DrawnBox box in Enumerable.Reverse(DrawnBox.Find(container.LatestFragmentTree, IsTextEntry)))
+        {
+            // The renderer knows the field by a point of the layout, which a transform draws somewhere else.
+            if (box.InView.Contains(point) && box.Transform.TryInvert(out CssTransform back) &&
+                container.GetEditableInputAtDocumentPoint(back.Map(point.X, point.Y)) is { } field &&
+                box.IsAt(field.Rectangle))
+            {
+                return (field, box);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsTextEntry(Fragment fragment) =>
+        string.Equals(fragment.Style.TagName, "input", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(fragment.Style.TagName, "textarea", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Writes the typed text back into the document and stops editing. Returns
@@ -203,7 +238,7 @@ internal sealed class HtmlFormEditor
     public void Cancel() => Reset();
 
     /// <summary>Whether the field being edited is the one at <paramref name="documentPoint"/>, a point in document coordinates.</summary>
-    public bool Covers(PointF documentPoint) => IsActive && _documentRect.Contains(documentPoint);
+    public bool Covers(PointF documentPoint) => _box?.Drawn.Contains(documentPoint) == true;
 
     /// <summary>
     /// Puts <paramref name="text"/> back in the hosted control, the caret at its end: what the field
@@ -228,38 +263,31 @@ internal sealed class HtmlFormEditor
         if (!IsActive)
             return;
 
-        if (zoom <= 0 || viewportBounds.IsEmpty)
+        // A page is laid out again while its field is edited, and can show more or less of the field then.
+        if (_box is { LaidOut: var rect } && _container?.LatestFragmentTree is { } layout && !ReferenceEquals(layout, _layout))
         {
-            Hide();
-            return;
+            _layout = layout;
+            _box = DrawnBox.Find(layout, IsTextEntry).FindLast(box => box.IsAt(rect)) ?? _box;
         }
 
-        BRect target = new(
-            viewportBounds.Left + (_documentRect.X * zoom),
-            viewportBounds.Top + (_documentRect.Y * zoom) - scrollY,
-            _documentRect.Width * zoom,
-            _documentRect.Height * zoom);
+        if (zoom > 0)
+        {
+            _edit.Font = new BFontStyle(UaInputFontFamily, UaInputFontSize * zoom);
+            _edit.PaddingX = UaInputPaddingX * zoom;
+            _edit.PaddingY = UaInputPaddingY * zoom;
+        }
 
         // A field scrolled out of view must neither paint nor swallow pointer input.
-        if (target.Intersect(viewportBounds).IsEmpty)
-        {
+        if (!_host.Place(_box, viewportBounds, zoom, scrollY))
             Hide();
-            return;
-        }
-
-        _edit.Visibility = UiVisibility.Visible;
-        _edit.Font = new BFontStyle(UaInputFontFamily, UaInputFontSize * zoom);
-        _edit.PaddingX = UaInputPaddingX * zoom;
-        _edit.PaddingY = UaInputPaddingY * zoom;
-        _edit.Measure(target.Size);
-        _edit.Arrange(target);
     }
 
     private void Reset()
     {
         IsActive = false;
         _container = null;
-        _documentRect = RectangleF.Empty;
+        _layout = null;
+        _box = null;
         _anchor = PointF.Empty;
         FieldId = string.Empty;
         FieldName = string.Empty;
@@ -277,7 +305,7 @@ internal sealed class HtmlFormEditor
     private void Hide()
     {
         _edit.CloseContextMenu();
-        _edit.Visibility = UiVisibility.Collapsed;
+        _host.Hide();
     }
 }
 

@@ -135,6 +135,74 @@ public class HtmlFormControlHostTests
         Assert.All(host.Controls, c => Assert.Equal(UiVisibility.Collapsed, c.Visibility));
     }
 
+    /// <summary>
+    /// Controls are found by their place among the page's fields, which is the same in the layout: with fields between
+    /// them that are not hosted, not displayed or no part of the page, sorted by <c>order</c>, in a table, taken out
+    /// of the flow, or in an inline box that a block splits. Here every id is unique, and says where each belongs.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void EachControlIsOverItsOwnElementHoweverThePageLaysThemOut()
+    {
+        using TestUiSession session = new(600, 600);
+        using HtmlContainer container = LayOut(
+            "<!DOCTYPE html><html><body style='margin:0'><input type='hidden' name='h'><input type='text'>" +
+            "<div style='display:none'><input type='checkbox' id='hidden'><select id='hidden2'><option>x</select></div>" +
+            "<template><input type='checkbox' id='template'></template>" +
+            "<div style='display:flex'><input type='checkbox' id='third' style='order:2'><input type='radio' id='second' style='order:1'><select id='first'><option>a</select></div>" +
+            "<table><tr><td><input type='checkbox' id='cell'><td><input><input type='checkbox' id='cell2'></table>" +
+            "<span>inline <div>block <input type='checkbox' id='split'></div> after <input type='checkbox' id='after'></span>" +
+            "<div style='position:absolute;top:300px'><input type='checkbox' id='absolute'></div><div style='float:right'><input type='file' id='float'></div>" +
+            "<details><summary>s</summary><input type='checkbox' id='closed'></details><fieldset><legend><input type='checkbox' id='legend'></legend><input type='checkbox' id='field'></fieldset>" +
+            "<label style='display:contents'><input type='checkbox' id='contents'></label><select multiple id='last'><option>a</select></body></html>",
+            600, 600);
+        (HtmlFormControlHost host, _, _) = Create(session);
+        string page = container.GetHtml();
+        host.Rebuild(page);
+
+        host.UpdateViewport(container, new BRect(0, 0, 600, 600), zoom: 1, scrollY: 0);
+
+        string[] ids = [.. System.Text.RegularExpressions.Regex.Matches(page, "<(?:input|select)[^>]* id=\"([^\"]+)\"").Select(static match => match.Groups[1].Value)];
+        Assert.Equal(16, ids.Length);
+        Assert.Equal(ids.Length, host.Count);
+        Assert.True(Array.IndexOf(ids, "first") < Array.IndexOf(ids, "third"));
+        for (int index = 0; index < ids.Length; index++)
+        {
+            RectangleF element = Assert.NotNull(container.GetElementRectangle(ids[index]));
+            UiElement control = host.Controls[index];
+            Assert.Equal(element.Width > 0 && element.Height > 0 ? UiVisibility.Visible : UiVisibility.Collapsed, control.Visibility);
+            if (control.Visibility == UiVisibility.Visible)
+                Assert.True(control.Bounds.Location == new BPoint(element.X, element.Y), $"{ids[index]} is at {element}, and its control at {control.Bounds}.");
+        }
+    }
+
+    /// <summary>
+    /// What a box of the page cuts off of a control moves and grows with the page, as the control does. The box
+    /// here shows its first 30 pixels, and the control in it is from 20 to 40.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void ABoxOfThePageCutsAControlOffAtAnyZoomAndScroll()
+    {
+        using TestUiSession session = new();
+        using HtmlContainer container = LayOut(
+            "<html><body style='margin:0'><div style='height:30px;overflow:hidden'>" +
+            "<input type='checkbox' style='display:block;margin:20px 0 0 10px;width:20px;height:20px'></div></body></html>");
+        (HtmlFormControlHost host, _, _) = Create(session);
+        host.Rebuild(container.GetHtml());
+        UiElement control = Assert.Single(host.Controls);
+
+        host.UpdateViewport(container, new BRect(10, 20, 500, 160), zoom: 1, scrollY: 0);
+        Assert.Equal(new BRect(20, 40, 20, 20), control.Bounds);
+        Assert.Equal(new BRect(20, 40, 20, 10), control.GetVisibleBounds());
+
+        host.UpdateViewport(container, new BRect(10, 20, 500, 160), zoom: 2, scrollY: 5);
+        Assert.Equal(new BRect(30, 55, 40, 40), control.Bounds);
+        Assert.Equal(new BRect(30, 55, 40, 20), control.GetVisibleBounds());
+
+        // The window shows nothing of the page above its viewport, and the box nothing below 75.
+        host.UpdateViewport(container, new BRect(10, 20, 500, 160), zoom: 2, scrollY: 60);
+        Assert.Equal(UiVisibility.Collapsed, control.Visibility);
+    }
+
     [Fact(Timeout = 600000)]
     public void TogglingACheckboxRecordsItForSubmission()
     {

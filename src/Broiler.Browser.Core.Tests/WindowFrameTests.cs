@@ -197,6 +197,39 @@ public class WindowFrameTests
         Assert.Equal(new BPoint(50, 60), placed.Transform.Transform(new BPoint(0, 0)));
     }
 
+    /// <summary>
+    /// A frame is drawn with the transforms around it, as the page draws its element, and cut off by a box around it.
+    /// Its document stayed at the place and the size the layout has the element at.
+    /// </summary>
+    [Fact]
+    public void A_Frame_Is_Drawn_Where_The_Page_Draws_Its_Element()
+    {
+        const string Page = """
+            <!DOCTYPE html><html><body style="margin: 0">
+            <div style="overflow: hidden; height: 80px">
+            <div style="width: 300px; transform: translate(100px, 60px) scale(0.5); transform-origin: 0 0">
+            <iframe style="display: block; border: 0; width: 300px; height: 100px" srcdoc="<p>frame</p>"></iframe>
+            </div></div>
+            </body></html>
+            """;
+
+        using var page = CreateContainer(Page, "http://127.0.0.1/page", null, null, new SizeF(800, 600));
+        page.PerformLayout(new RectangleF(0, 0, 800, 600));
+        using var renderer = new BImageRenderer();
+        using var frames = new FrameCompositor(CreateContainer);
+        frames.Update(renderer, page);
+
+        var list = new BRenderList();
+        frames.Replay(list, new PointF(0, -40));
+
+        var cut = Assert.IsType<BRenderCommand.PushClip>(list.Commands[0]);
+        Assert.Equal((-40, 40), (cut.Rect.Top, cut.Rect.Bottom));
+        var placed = Assert.IsType<BRenderCommand.PushTransform>(list.Commands[1]);
+        Assert.Equal(new BPoint(100, 20), placed.Transform.Transform(new BPoint(0, 0)));
+        Assert.Equal(new BPoint(250, 70), placed.Transform.Transform(new BPoint(300, 100)));
+        Assert.IsType<BRenderCommand.PopClip>(list.Commands[^1]);
+    }
+
     /// <summary>A page with one frame, which a script of the page reaches into, as reCAPTCHA's does.</summary>
     private const string FramedPage = """
         <!DOCTYPE html><html><body style="margin: 0">

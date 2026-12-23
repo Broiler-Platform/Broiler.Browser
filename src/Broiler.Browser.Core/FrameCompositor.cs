@@ -40,10 +40,11 @@ internal delegate HtmlContainer ContentContainerFactory(
 /// <para>
 /// <b>Where a frame paints.</b> Over the page, after all of it, as the image renderers do: the
 /// display list marks no place in the stacking order for it, so content the page positions over a
-/// frame is painted under it here, and an ancestor's <c>overflow</c> clip does not reach it. Clipped
-/// to its content box, and transparent where its document propagates no background (CSS Color
-/// Adjust §2.4, for a frame whose colour scheme matches its element's — the display list paints no
-/// light backdrop).
+/// frame is painted under it here. Where its element is drawn, though, and cut off where the boxes
+/// around that cut it off (<see cref="DrawnBox"/>): a frame in a scrolled box was painted over what
+/// is above and below the box. Clipped to its content box, and transparent where its document
+/// propagates no background (CSS Color Adjust §2.4, for a frame whose colour scheme matches its
+/// element's — the display list paints no light backdrop).
 /// </para>
 /// <para>
 /// <b>What it loads as.</b> A frame's stylesheets, fonts and images go through the page's network
@@ -107,9 +108,7 @@ internal sealed class FrameCompositor : IDisposable
             return;
 
         _tree = tree;
-        var found = new List<(Fragment Fragment, RectangleF Box)>();
-        if (tree is not null)
-            Collect(tree, found);
+        var found = Collect(tree);
 
         // Matched by position among the page's frames and by the URL their documents came from: a
         // frame keeps its container — and what it has loaded — for as long as the same document is
@@ -118,16 +117,16 @@ internal sealed class FrameCompositor : IDisposable
         var next = new List<Frame>(found.Count);
         for (var i = 0; i < found.Count; i++)
         {
-            var (fragment, box) = found[i];
+            var (element, box) = found[i];
             Frame? frame = null;
-            if (i < previous.Count && previous[i] is { } candidate && candidate.Shows(fragment.EmbeddedDocumentBaseUrl))
+            if (i < previous.Count && previous[i] is { } candidate && candidate.Shows(element.Fragment.EmbeddedDocumentBaseUrl))
             {
                 frame = candidate;
                 previous[i] = null;
             }
 
             frame ??= new Frame(new FrameCompositor(_createContainer, _depth + 1));
-            if (TryUpdate(frame, renderer, page, fragment, box))
+            if (TryUpdate(frame, renderer, page, element, box))
                 next.Add(frame);
             else
                 frame.Dispose();
@@ -177,27 +176,29 @@ internal sealed class FrameCompositor : IDisposable
     /// the renderer fails on costs only its own frame: this runs while the window paints, and an
     /// exception out of it would cost the page its paint.
     /// </summary>
-    private bool TryUpdate(Frame frame, IBroilerRenderer renderer, HtmlContainer page, Fragment fragment, RectangleF box)
+    private bool TryUpdate(Frame frame, IBroilerRenderer renderer, HtmlContainer page, DrawnBox element, RectangleF box)
     {
         try
         {
-            return frame.TryUpdate(renderer, page, fragment, box, _createContainer);
+            return frame.TryUpdate(renderer, page, element, box, _createContainer);
         }
         catch (Exception ex)
         {
             RenderLogger.LogWarning(LogCategory.HtmlRenderer, "Browser.frames",
-                $"The frame of {fragment.EmbeddedDocumentBaseUrl} is not painted: rendering its document failed", ex);
+                $"The frame of {element.Fragment.EmbeddedDocumentBaseUrl} is not painted: rendering its document failed", ex);
             return false;
         }
     }
 
-    /// <summary>Every fragment that carries a document, with its content box in layout coordinates.</summary>
-    private static void Collect(Fragment fragment, List<(Fragment, RectangleF)> found)
+    /// <summary>Every element that carries a document, with its content box in layout coordinates.</summary>
+    private static List<(DrawnBox Element, RectangleF Box)> Collect(Fragment? tree)
     {
-        if (!string.IsNullOrEmpty(fragment.EmbeddedDocumentHtml))
+        var found = new List<(DrawnBox, RectangleF)>();
+        foreach (var element in DrawnBox.Find(tree, static fragment => !string.IsNullOrEmpty(fragment.EmbeddedDocumentHtml)))
         {
             // The content box: the border box less border and padding, as the image renderers place
             // a frame (and PaintWalker an image).
+            var fragment = element.Fragment;
             var border = fragment.Border;
             var padding = fragment.Padding;
             var x = fragment.Location.X + (float)(border.Left + padding.Left);
@@ -205,11 +206,10 @@ internal sealed class FrameCompositor : IDisposable
             var width = fragment.Size.Width - (float)(border.Left + border.Right + padding.Left + padding.Right);
             var height = fragment.Size.Height - (float)(border.Top + border.Bottom + padding.Top + padding.Bottom);
             if (width >= 1 && height >= 1 && float.IsFinite(x) && float.IsFinite(y))
-                found.Add((fragment, new RectangleF(x, y, width, height)));
+                found.Add((element, new RectangleF(x, y, width, height)));
         }
 
-        foreach (var child in fragment.Children)
-            Collect(child, found);
+        return found;
     }
 
     private sealed class Frame(FrameCompositor nested) : IDisposable
@@ -219,6 +219,7 @@ internal sealed class FrameCompositor : IDisposable
         private string? _source;
         private string? _baseUrl;
         private SizeF _laidOutAt;
+        private DrawnBox? _element;
         private RectangleF _box;
         private HtmlGraphicsRenderList? _renderList;
 
@@ -229,10 +230,11 @@ internal sealed class FrameCompositor : IDisposable
         public bool TryUpdate(
             IBroilerRenderer renderer,
             HtmlContainer page,
-            Fragment fragment,
+            DrawnBox element,
             RectangleF box,
             ContentContainerFactory createContainer)
         {
+            var fragment = element.Fragment;
             var source = fragment.EmbeddedDocumentHtml;
             var baseUrl = fragment.EmbeddedDocumentBaseUrl ?? page.BaseUrl ?? string.Empty;
             var reparsed = false;
@@ -272,6 +274,7 @@ internal sealed class FrameCompositor : IDisposable
                 renderer,
                 container.CreateDisplayList(),
                 new RectangleF(PointF.Empty, box.Size));
+            _element = element;
             _box = box;
             nested.Update(renderer, container);
             return true;
@@ -279,10 +282,16 @@ internal sealed class FrameCompositor : IDisposable
 
         public void Replay(BRenderList target, PointF offset)
         {
-            if (_renderList is null)
+            if (_renderList is null || _element is not { InView.IsEmpty: false, Transform: var transform } element)
                 return;
 
-            target.PushTransform(BMatrix3x2.Translation(_box.X + offset.X, _box.Y + offset.Y));
+            if (element.Clip is { } clip)
+                target.PushClip(new BRect(clip.X + offset.X, clip.Y + offset.Y, clip.Width, clip.Height));
+
+            target.PushTransform(
+                BMatrix3x2.Translation(_box.X, _box.Y) *
+                new BMatrix3x2(transform.A, transform.B, transform.C, transform.D, transform.E, transform.F) *
+                BMatrix3x2.Translation(offset.X, offset.Y));
             target.PushClip(new BRect(0, 0, _box.Width, _box.Height));
             RenderListReplay.Replay(target, _renderList.RenderList.Commands);
 
@@ -290,6 +299,8 @@ internal sealed class FrameCompositor : IDisposable
             nested.Replay(target, PointF.Empty);
             target.PopClip();
             target.PopTransform();
+            if (element.Clip is not null)
+                target.PopClip();
         }
 
         public void ReleaseRenderList()
