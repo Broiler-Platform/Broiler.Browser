@@ -285,6 +285,49 @@ public class HtmlFormEditorTests
     }
 
     /// <summary>
+    /// A box that shows its first 40 pixels cuts the field in it off, which is from 25 to 65: the editor is cut off
+    /// with it, and starts only where the field is shown. The renderer reports the field below the box as well.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void AFieldThatABoxCutsOffIsEditedWhereItIsShown()
+    {
+        using HtmlContainer container = LayOut(
+            "<html><body style='margin:0'><div style='height:40px;overflow:hidden'>" +
+            "<input name='q' value='hello' style='display:block;box-sizing:border-box;margin:25px 0 0 10px;width:200px;height:40px'></div></body></html>");
+        (HtmlFormEditor editor, _) = CreateEditor();
+
+        Assert.NotNull(container.GetEditableInputAt(new PointF(50, 50)));
+        Assert.False(editor.TryBegin(container, new PointF(50, 50)));
+        Assert.False(editor.IsActive);
+
+        Assert.True(editor.TryBegin(container, new PointF(50, 30)));
+        editor.UpdateViewport(new BRect(0, 0, 600, 200), zoom: 1, scrollY: 0);
+        Assert.Equal(new BRect(10, 25, 200, 40), editor.Editor.Bounds);
+        Assert.Equal(new BRect(10, 25, 200, 15), editor.Editor.GetVisibleBounds());
+    }
+
+    /// <summary>A field that a transform moves is edited where the page draws it, and not where the layout has it.</summary>
+    [Fact(Timeout = 600000)]
+    public void AFieldIsEditedWhereATransformDrawsIt()
+    {
+        using HtmlContainer container = LayOut(
+            "<html><body style='margin:0'><div style='width:200px;transform:translate(300px,50px)'>" +
+            "<input name='q' value='hello' style='display:block;box-sizing:border-box;margin:0;width:200px;height:40px'></div></body></html>");
+        (HtmlFormEditor editor, _) = CreateEditor();
+
+        Assert.False(editor.TryBegin(container, new PointF(50, 20)));
+        Assert.True(editor.TryBegin(container, new PointF(350, 70)));
+        Assert.True(editor.Covers(new PointF(350, 70)));
+
+        editor.UpdateViewport(new BRect(0, 0, 600, 200), zoom: 1, scrollY: 0);
+        Assert.Equal(new BRect(300, 50, 200, 40), editor.Editor.Bounds);
+
+        editor.Editor.Text = "typed";
+        Assert.True(editor.Commit());
+        Assert.Contains("value=\"typed\"", container.GetHtml());
+    }
+
+    /// <summary>
     /// End-to-end through a real <see cref="UiSession"/>: focusing the hosted control
     /// and delivering a text-input event types into the page's field, which is the
     /// behaviour the browser was missing.

@@ -7,6 +7,7 @@ using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Text;
 using Broiler.HTML.Image;
 using Broiler.HtmlBridge;
+using Broiler.Layout.IR;
 using Broiler.UI;
 using Broiler.UI.Button;
 using Broiler.UI.Button.Standard;
@@ -35,11 +36,12 @@ namespace Broiler.Browser;
 /// with, so every one on the page is hosted up front.
 /// </para>
 /// <para>
-/// That needs each control's geometry, and the renderer's only public geometry query
-/// for an arbitrary element is <c>GetElementRectangle(id)</c>. Controls are therefore
-/// given synthetic ids by <see cref="HtmlPostProcessor.StampFormControlIds"/> before
-/// the page reaches the renderer, identified from the parsed document, and located by
-/// id after each layout.
+/// That needs each control's geometry. The boxes of a page's <c>input</c> and <c>select</c>
+/// elements are in its layout in the order of the document, so an element's place among them,
+/// counted in the parsed document, names its box (<see cref="FindBoxes"/>), and with it where the
+/// box is drawn and what the boxes around it cut off (<see cref="DrawnBox"/>). Each control has an
+/// id as well, a synthetic one by <see cref="HtmlPostProcessor.StampFormControlIds"/> when the page
+/// gives it none, which the user's choices are recorded under.
 /// </para>
 /// <para>
 /// Changes record into <see cref="HtmlFormState"/> rather than the document: the
@@ -55,7 +57,7 @@ namespace Broiler.Browser;
 internal sealed class HtmlFormControlHost
 {
     /// <summary>
-    /// Ceiling on hosted controls per page. Each one costs an id lookup — a box-tree
+    /// Ceiling on hosted controls per page. Each one can cost an id lookup — a box-tree
     /// walk — on every layout, so a pathological page is capped rather than allowed
     /// to make scrolling quadratic.
     /// </summary>
@@ -77,6 +79,15 @@ internal sealed class HtmlFormControlHost
     private readonly Dictionary<string, UiRadioGroupScope> _radioGroups = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<ToggleIdentity>> _radioMembers = new(StringComparer.Ordinal);
     private readonly List<FilePicker> _filePickers = [];
+
+    /// <summary>The boxes of the hosted controls' elements in <see cref="_layout"/>, as <see cref="_hosted"/> has them; empty when they are to be found.</summary>
+    private readonly List<DrawnBox?> _boxes = [];
+
+    /// <summary>The page's layout that <see cref="_boxes"/> are of.</summary>
+    private Fragment? _layout;
+
+    /// <summary>How many <c>input</c> and <c>select</c> elements the page has, hosted or not.</summary>
+    private int _fieldCount;
 
     /// <summary>
     /// Set while <see cref="Sync"/> sets the controls to the page's state, so a control changed to show what the
@@ -131,7 +142,7 @@ internal sealed class HtmlFormControlHost
         if (root is null)
             return;
 
-        foreach (ControlSite site in FindControls(root))
+        foreach (ControlSite site in FindControls(root, out _fieldCount))
             Add(site);
     }
 
@@ -163,7 +174,7 @@ internal sealed class HtmlFormControlHost
         if (root is null)
             return;
 
-        List<ControlSite> sites = [.. FindControls(root)];
+        List<ControlSite> sites = FindControls(root, out _fieldCount);
         bool same = sites.Count == _hosted.Count;
         for (int index = 0; same && index < sites.Count; index++)
             same = string.Equals(Shape(sites[index]), _hosted[index].Shape, StringComparison.Ordinal);
@@ -176,11 +187,16 @@ internal sealed class HtmlFormControlHost
             return;
         }
 
+        // The same controls can stand elsewhere among the page's fields: a script can have added one before them.
+        _boxes.Clear();
         _syncing = true;
         try
         {
             for (int index = 0; index < sites.Count; index++)
+            {
+                _hosted[index] = _hosted[index] with { FieldIndex = sites[index].FieldIndex };
                 _hosted[index].Apply(sites[index].Element);
+            }
         }
         finally
         {
@@ -192,18 +208,17 @@ internal sealed class HtmlFormControlHost
     /// The page's controls to host, in tree order, up to <see cref="MaxHostedControls"/>: its selects, and its
     /// checkboxes, radio buttons and file inputs, each with an id.
     /// </summary>
-    private static IEnumerable<ControlSite> FindControls(DomElement root)
+    /// <param name="fieldCount">How many <c>input</c> and <c>select</c> elements the page has, of any type.</param>
+    private static List<ControlSite> FindControls(DomElement root, out int fieldCount)
     {
         // Each select and file input is the page's by its place among the page's selects or file inputs,
         // counted in tree order as the page's bridge counts them.
-        int count = 0;
+        List<ControlSite> sites = [];
+        fieldCount = 0;
         int selectIndex = -1;
         int fileIndex = -1;
         foreach (DomElement element in Descendants(root))
         {
-            if (count >= MaxHostedControls)
-                yield break;
-
             bool isSelect = string.Equals(element.TagName, "select", StringComparison.OrdinalIgnoreCase);
             if (isSelect)
                 selectIndex++;
@@ -211,6 +226,7 @@ internal sealed class HtmlFormControlHost
             if (!isSelect && !isInput)
                 continue;
 
+            int fieldIndex = fieldCount++;
             string type = (element.GetAttribute("type") ?? string.Empty).Trim();
             bool isRadio = isInput && string.Equals(type, "radio", StringComparison.OrdinalIgnoreCase);
             bool isCheckBox = isInput && string.Equals(type, "checkbox", StringComparison.OrdinalIgnoreCase);
@@ -221,12 +237,13 @@ internal sealed class HtmlFormControlHost
                 continue;
 
             string id = element.GetAttribute("id") ?? string.Empty;
-            if (id.Length == 0)
+            if (id.Length == 0 || sites.Count >= MaxHostedControls)
                 continue;
 
-            count++;
-            yield return new ControlSite(element, id, isSelect, isRadio, isFile, isFile ? fileIndex : selectIndex);
+            sites.Add(new ControlSite(element, id, isSelect, isRadio, isFile, isFile ? fileIndex : selectIndex, fieldIndex));
         }
+
+        return sites;
     }
 
     /// <summary>
@@ -260,55 +277,70 @@ internal sealed class HtmlFormControlHost
     {
         foreach (HostedToggle hosted in _hosted)
         {
-            _owner.RemoveChild(hosted.Control);
-            hosted.Control.Dispose();
+            _owner.RemoveChild(hosted.Host);
+            hosted.Host.Dispose();
         }
 
         _hosted.Clear();
+        _boxes.Clear();
+        _layout = null;
         _radioGroups.Clear();
         _radioMembers.Clear();
         _filePickers.Clear();
     }
 
     /// <summary>
-    /// Places every hosted control over its element for the current viewport
-    /// transform, hiding those that are scrolled out of view or no longer laid out.
+    /// Places every hosted control over its element for the current viewport transform, cut off where the boxes
+    /// around the element cut that off, and hides those that are scrolled out of view, in the window or in a box
+    /// of the page, or no longer laid out.
     /// </summary>
     public void UpdateViewport(HtmlContainer? container, BRect viewportBounds, double zoom, double scrollY)
     {
         if (_hosted.Count == 0)
             return;
 
-        foreach (HostedToggle hosted in _hosted)
+        FindBoxes(container);
+        for (int index = 0; index < _hosted.Count; index++)
         {
-            RectangleF? rect = container is null || zoom <= 0 || viewportBounds.IsEmpty
-                ? null
-                : TryGetRectangle(container, hosted.ElementId);
+            HostedToggle hosted = _hosted[index];
+            DrawnBox? box = _boxes[index];
+            if (box is { InView.IsEmpty: false })
+                ApplyMarkSize(hosted.Control, box.Drawn.Width * zoom, box.Drawn.Height * zoom);
 
-            if (rect is not { Width: > 0, Height: > 0 } box)
-            {
-                hosted.Control.Visibility = UiVisibility.Collapsed;
-                continue;
-            }
-
-            BRect target = new(
-                viewportBounds.Left + (box.X * zoom),
-                viewportBounds.Top + (box.Y * zoom) - scrollY,
-                box.Width * zoom,
-                box.Height * zoom);
-
-            if (target.Intersect(viewportBounds).IsEmpty)
-            {
-                hosted.Control.Visibility = UiVisibility.Collapsed;
-                continue;
-            }
-
-            hosted.Control.Visibility = UiVisibility.Visible;
-            ApplyMarkSize(hosted.Control, target);
-            hosted.Control.Measure(target.Size);
-            hosted.Control.Arrange(target);
+            hosted.Host.Place(box, viewportBounds, zoom, scrollY);
         }
     }
+
+    /// <summary>Finds the box of each hosted control's element in the page's latest layout, unless they are known.</summary>
+    /// <remarks>
+    /// An element is found by its place among the page's fields. It was looked up by its id, but an id is unique in
+    /// its tree only: every instance of a component has an element with the same one, and all of their controls were
+    /// laid over the first. The id is still what finds an element when the layout does not have a box for every field,
+    /// as it has none for what <c>content-visibility: hidden</c> skips. A control that is skipped itself has no box
+    /// then, and is hidden.
+    /// </remarks>
+    private void FindBoxes(HtmlContainer? container)
+    {
+        Fragment? layout = container?.LatestFragmentTree;
+        if (_boxes.Count == _hosted.Count && ReferenceEquals(layout, _layout))
+            return;
+
+        _layout = layout;
+        _boxes.Clear();
+        List<DrawnBox> fields = DrawnBox.Find(layout, static fragment => IsField(fragment.Style.TagName));
+        foreach (HostedToggle hosted in _hosted)
+            _boxes.Add(fields.Count == _fieldCount ? fields[hosted.FieldIndex] : FindById(hosted.ElementId));
+
+        DrawnBox? FindById(string id) =>
+            container is not null && TryGetRectangle(container, id) is { } rectangle
+                ? fields.Find(field => field.IsAt(rectangle))
+                : null;
+    }
+
+    /// <summary>Whether an element with this tag name is one of the page's fields: an <c>input</c> of any type, or a <c>select</c>.</summary>
+    private static bool IsField(string? tagName) =>
+        string.Equals(tagName, "input", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(tagName, "select", StringComparison.OrdinalIgnoreCase);
 
     private void Add(ControlSite site)
     {
@@ -373,13 +405,14 @@ internal sealed class HtmlFormControlHost
         // follows the page's scripts as they disable it or enable it again. It was always enabled, so
         // the disabled radios of reCAPTCHA's demo form were drawn live and could be ticked.
         SetEnabled(control, !IsActuallyDisabled(element));
-        control.Visibility = UiVisibility.Collapsed;
-        _owner.AddChild(control);
-        _hosted.Add(new HostedToggle(id, control, Shape(site), markup =>
+        HostedControl host = new(control);
+        _owner.AddChild(host);
+        _hosted.Add(new HostedToggle(id, host, site.FieldIndex, Shape(site), markup =>
         {
             apply(markup);
             SetEnabled(control, !IsActuallyDisabled(markup));
         }));
+        _boxes.Clear();
     }
 
     /// <summary>
@@ -771,9 +804,9 @@ internal sealed class HtmlFormControlHost
     /// Sizes the control's mark to the box the page laid out, so a hosted control
     /// occupies exactly the 13×13 (or author-styled) area the renderer reserved.
     /// </summary>
-    private static void ApplyMarkSize(UiElement control, BRect target)
+    private static void ApplyMarkSize(UiElement control, double width, double height)
     {
-        double size = Math.Max(1, Math.Min(target.Width, target.Height));
+        double size = Math.Max(1, Math.Min(width, height));
         switch (control)
         {
             case StandardCheckBox box:
@@ -791,7 +824,7 @@ internal sealed class HtmlFormControlHost
             case StandardComboBox combo:
                 // A combo fills its box rather than sizing a mark inside it, and its
                 // row height has to match or the closed control clips its own text.
-                combo.ItemHeight = Math.Max(1, target.Height);
+                combo.ItemHeight = Math.Max(1, height);
                 break;
         }
     }
@@ -837,13 +870,19 @@ internal sealed class HtmlFormControlHost
         }
     }
 
+    /// <param name="Host">What the control is shown through, over its element.</param>
+    /// <param name="FieldIndex">Its element's place among the page's <c>input</c> and <c>select</c> elements.</param>
     /// <param name="Shape">What makes it the same control in a later rendering of the page (<see cref="Shape(ControlSite)"/>).</param>
     /// <param name="Apply">Sets it to the state an element of a later rendering has.</param>
-    private sealed record HostedToggle(string ElementId, UiElement Control, string Shape, Action<DomElement> Apply);
+    private sealed record HostedToggle(string ElementId, HostedControl Host, int FieldIndex, string Shape, Action<DomElement> Apply)
+    {
+        public UiElement Control => Host.Control;
+    }
 
     /// <summary>A control of the page to host.</summary>
     /// <param name="PageIndex">For a select, its place among the page's selects; for a file input, among its file inputs.</param>
-    private readonly record struct ControlSite(DomElement Element, string Id, bool IsSelect, bool IsRadio, bool IsFile, int PageIndex);
+    /// <param name="FieldIndex">Its place among the page's <c>input</c> and <c>select</c> elements.</param>
+    private readonly record struct ControlSite(DomElement Element, string Id, bool IsSelect, bool IsRadio, bool IsFile, int PageIndex, int FieldIndex);
 
     /// <summary>Identifies a toggle for <see cref="HtmlFormState"/>.</summary>
     private sealed record ToggleIdentity(string Id, string Name, string Value);

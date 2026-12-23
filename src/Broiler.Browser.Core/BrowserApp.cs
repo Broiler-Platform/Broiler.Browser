@@ -310,7 +310,7 @@ internal sealed partial class BrowserApp : IDisposable
         // the window hosts over the page -- reaches the page's scripts before the window acts on it.
         bool handled = _viewport.TryDispatchThroughPage(input, _session, out bool handledThroughPage)
             ? handledThroughPage
-            : _session.DispatchInput(input);
+            : _session.DispatchInput(HostedControl.ForPressedControl(input, _session));
         if (handled)
             _host.RequestInvalidate();
 
@@ -3478,7 +3478,7 @@ internal sealed partial class BrowserApp : IDisposable
             {
                 _heldButtons &= ~ButtonMask(input.MouseButton);
                 DeliverPointer(input, point, PointerInputKind.Up);
-                handled = session.DispatchInput(input);
+                handled = session.DispatchInput(HostedControl.ForPressedControl(input, session));
             }
 
             // A press placed the editor's caret, a drag moved its selection.
