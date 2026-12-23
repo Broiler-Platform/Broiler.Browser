@@ -80,10 +80,10 @@ What the findings look for:
   included), property names Broiler.CSS does not know, values its validator rejects, declarations the
   style engine dropped while it cascaded, unknown at-rules, and each `font-family` list whose first
   font is neither declared by `@font-face` nor installed. Every selector is put to Broiler.CSS's own
-  account of what it models (`CssSelectorMatcher.DescribeGaps`): a pseudo-class it guesses at matches
-  every element — `button:-moz-focusring` outlines every button — and is a warning; one it never
-  matches where a browser can (`:placeholder-shown`, `:target`), a pseudo-element it does not render
-  and a pseudo-class no browser supports are listed with the first rule's place.
+  account of what it models (`CssSelectorMatcher.DescribeGaps`): a pseudo-class it guesses at
+  (`:defined`, a `:-webkit-` one it does not know) matches every element and is a warning; one it
+  never matches where a browser can (`:playing`, `:target`), a pseudo-element it does not render and
+  a pseudo-class no browser supports are listed with the first rule's place.
 - **JavaScript** — failures grouped by what failed, the platform features they name, unhandled
   promise rejections, exceptions the page caught itself, the load window not settling, a navigation
   the page asked for, long turns and idle gaps from the bridge's turn trace
