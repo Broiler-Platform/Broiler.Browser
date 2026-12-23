@@ -300,6 +300,10 @@ internal sealed partial class BrowserApp : IDisposable
 
     public void Dispatch(UiInputEvent input)
     {
+        // A press or a key goes by what the wheel has scrolled to. Another turn and a move can wait for the frame.
+        if (input.Kind is not (UiInputEventKind.PointerWheel or UiInputEventKind.PointerMove))
+            _viewport.ShowTurnedPage();
+
         if (HandleGlobalShortcut(input))
         {
             _host.RequestInvalidate();
@@ -314,8 +318,9 @@ internal sealed partial class BrowserApp : IDisposable
         if (handled)
             _host.RequestInvalidate();
 
-        // A move is page input too: a hover handler can start a timer, or navigate; and so is a key.
-        if (input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove
+        // A move is page input too: a hover handler can start a timer, or navigate; and so is a key, and a turn of
+        // the wheel.
+        if (input.Kind is UiInputEventKind.PointerButton or UiInputEventKind.PointerMove or UiInputEventKind.PointerWheel
             or UiInputEventKind.KeyboardKey or UiInputEventKind.TextInput)
         {
             AfterPageInput();
@@ -1316,7 +1321,9 @@ internal sealed partial class BrowserApp : IDisposable
     /// <c>onmouseenter</c>, an <c>onfocus</c> -- or frames, whose own scripts run only in a page that
     /// has one. Without a session nothing the user does reaches either. A form gets one too: a press on
     /// its submit button submits through the page (the renderer reports no submit control as a link),
-    /// so on a page with no script at all clicking one did nothing.
+    /// so on a page with no script at all clicking one did nothing. And so does a page whose markup has
+    /// boxes that scroll, which the page scrolls under the wheel. Those of a linked style sheet are not
+    /// known here, and stay as they are on a page with nothing else to run.
     /// </summary>
     internal static Broiler.HtmlBridge.Scripting.PageContent WithRealmForInlineHandlers(Broiler.HtmlBridge.Scripting.PageContent content) =>
         content.Scripts.Count == 0 && content.DeferredScripts.Count == 0 && content.ModuleRoots.Count == 0 &&
@@ -1325,7 +1332,7 @@ internal sealed partial class BrowserApp : IDisposable
             : content;
 
     [System.Text.RegularExpressions.GeneratedRegex(
-        @"<[^>]*\son(?:click|dblclick|auxclick|contextmenu|mouse[a-z]+|pointer[a-z]+|focus(?:in|out)?|blur|change|input)\s*=|<i?frame[\s>]|<form[\s>]",
+        @"<[^>]*\son(?:click|dblclick|auxclick|contextmenu|mouse[a-z]+|pointer[a-z]+|focus(?:in|out)?|blur|change|input|wheel|scroll(?:end)?)\s*=|<i?frame[\s>]|<form[\s>]|\boverflow(?:-[xy])?\s*:[^;}""'<]*\b(?:auto|scroll)\b",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex ScriptWithoutScripts();
 
@@ -2452,6 +2459,9 @@ internal sealed partial class BrowserApp : IDisposable
         private int _heldButtons;
         private PointF? _lastMovePoint;
 
+        // Whether the wheel was turned over the page since it was last shown (ShowTurnedPage).
+        private bool _pageTurned;
+
         // Whether the page cancelled the key that is down, which keeps what it types from being typed.
         private bool _keyTextSuppressed;
 
@@ -2939,6 +2949,7 @@ internal sealed partial class BrowserApp : IDisposable
 
             float viewportWidth = (float)Math.Max(0, Bounds.Width);
             float viewportHeight = (float)Math.Max(0, Bounds.Height);
+            ShowTurnedPage();
             EnsureLayout();
 
             FollowPageScroll();
@@ -3568,7 +3579,7 @@ internal sealed partial class BrowserApp : IDisposable
             {
                 _lastMovePoint = point;
                 DeliverPointer(input, point, PointerInputKind.Move);
-                if (_heldButtons == 0 && session.RenderVersion != _appliedRenderVersion)
+                if (_heldButtons == 0 && !_pageTurned && session.RenderVersion != _appliedRenderVersion)
                     ApplyPageDocument(session.CurrentHtml());
             }
 
@@ -3578,13 +3589,82 @@ internal sealed partial class BrowserApp : IDisposable
             return true;
         }
 
+        /// <summary>
+        /// Shows what the wheel has scrolled in the page since that was last shown, or its scripts have changed for it: with
+        /// the next frame, or before that when there is other input.
+        /// </summary>
+        /// <remarks>
+        /// Showing the page again means to parse it, and a wheel is turned by several notches at once. On a page with some
+        /// thousand elements each of them took longer than the user takes for the next one, and only the last was drawn.
+        /// </remarks>
+        public void ShowTurnedPage()
+        {
+            if (!_pageTurned)
+                return;
+
+            _pageTurned = false;
+            ShowPageIfChanged();
+            EnsureLayout();
+        }
+
+        /// <remarks>
+        /// The page has the turn first: its scripts hear it, and the box or the frame that the pointer is over scrolls
+        /// (<see cref="InteractiveSession.DispatchWheel"/>), which the next frame shows. The view scrolls by what the page
+        /// leaves to it: nothing when something in the page did, and all of it on a page without scripts. It went by the
+        /// view alone, whatever the wheel was turned over.
+        /// </remarks>
         private bool HandleWheel(UiInputEvent input)
         {
-            if (input.WheelAxis != MouseWheelAxis.Vertical)
-                return false;
+            // A notch forwards scrolls up, and one to the right to the right.
+            double distance = input.WheelDeltaNotches * WheelScrollStep / _viewportZoom;
+            (double across, double down) = input.WheelAxis == MouseWheelAxis.Vertical ? (0d, -distance) : (distance, 0d);
+            if (_interactiveSession is { } page)
+            {
+                down = DeliverWheel(page, input, across, down);
+                if (page.RenderVersion != _appliedRenderVersion)
+                {
+                    _pageTurned = true;
+                    InvalidateRenderedContent();
+                }
+            }
 
-            ScrollBy(-(float)(input.WheelDeltaNotches * WheelScrollStep));
+            // The view has no other axis to scroll on. It is kept in range here too, for the next turn can come before a
+            // frame does that, and would be looked up on the page further on than that is drawn.
+            if (down != 0)
+            {
+                ScrollBy((float)(down * _viewportZoom));
+                if (!_layoutDirty)
+                    ClampScroll((float)Math.Max(0, Bounds.Height));
+            }
+
             return true;
+        }
+
+        /// <summary>Delivers a turn of the wheel to the page. Answers how far down the view is to scroll for it, in CSS pixels.</summary>
+        private double DeliverWheel(InteractiveSession page, UiInputEvent input, double across, double down)
+        {
+            PointF point = ToLocalPoint(input.Position);
+            float scrollY = _scrollY / _viewportZoom;
+            KeyboardModifierState modifiers = input.KeyModifiers;
+            try
+            {
+                return page.DispatchWheel(new WheelInput(point.X, point.Y + scrollY, across, down)
+                {
+                    ScrollY = scrollY,
+                    PixelsPerNotch = WheelScrollStep / _viewportZoom,
+                    Buttons = _heldButtons,
+                    CtrlKey = modifiers.HasFlag(KeyboardModifierState.Control),
+                    ShiftKey = modifiers.HasFlag(KeyboardModifierState.Shift),
+                    AltKey = modifiers.HasFlag(KeyboardModifierState.Alt),
+                    MetaKey = modifiers.HasFlag(KeyboardModifierState.LeftWindows) || modifiers.HasFlag(KeyboardModifierState.RightWindows),
+                }).PageDeltaY;
+            }
+            catch (Exception ex)
+            {
+                // A page whose scripts fail on a turn must not cost the user the window's own handling of it.
+                RenderLogger.LogWarning(LogCategory.JavaScript, "Browser.input", $"Delivering the wheel to the page failed: {ex.Message}", ex);
+                return down;
+            }
         }
 
         private bool HandleTouch(UiInputEvent input)

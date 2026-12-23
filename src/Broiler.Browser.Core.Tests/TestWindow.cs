@@ -247,15 +247,16 @@ internal sealed class TestWindow : IDisposable
 
     /// <summary>
     /// Turns the mouse wheel by <paramref name="notches"/> over (<paramref name="x"/>, <paramref name="y"/>) in the
-    /// window: a negative turn scrolls the page down.
+    /// window: a negative turn scrolls the page down, or to the left when it goes <paramref name="across"/>.
     /// </summary>
-    public void Wheel(double x, double y, double notches) =>
+    public void Wheel(double x, double y, double notches, bool across = false, InputModifiers modifiers = InputModifiers.None) =>
         _app.Dispatch(UiInputEvent.FromMouseWheel(new MouseWheelEvent(
             NextHeader("test-pointer"),
             InputPoint.ClientDeviceIndependentPixels(x, y),
             MouseButtons.None,
-            MouseWheelAxis.Vertical,
-            notches)));
+            across ? MouseWheelAxis.Horizontal : MouseWheelAxis.Vertical,
+            notches,
+            Modifiers: modifiers)));
 
     /// <summary>Paints what is pending, as a window does when it was invalidated, without stepping the page.</summary>
     public void Paint()

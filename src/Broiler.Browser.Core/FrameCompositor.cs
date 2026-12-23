@@ -286,7 +286,7 @@ internal sealed class FrameCompositor : IDisposable
             target.PushClip(new BRect(0, 0, _box.Width, _box.Height));
             RenderListReplay.Replay(target, _renderList.RenderList.Commands);
 
-            // A frame does not scroll, so the frames inside it sit where its own layout put them.
+            // The frames inside it sit where its own layout put them, which goes by how far it is scrolled.
             nested.Replay(target, PointF.Empty);
             target.PopClip();
             target.PopTransform();

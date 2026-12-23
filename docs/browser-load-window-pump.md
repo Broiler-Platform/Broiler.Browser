@@ -175,6 +175,16 @@ user has left it wrong.
   (`ScrollViewportTo`), so its `scrollY` and its geometry answer for what is on screen. The page hears
   that `scroll` in a task, queued when the frame that reported the scroll is drawn, so `RenderFrame`
   arms the tick for it; nothing else would step it before the next input.
+- **The wheel is the page's first** (`InteractiveSession.DispatchWheel`). It scrolled the view alone,
+  whatever it was turned over. The page's scripts hear it and can cancel it, the box or the frame under
+  the pointer scrolls as far as it goes, and the view scrolls by what the page leaves to it
+  (`WheelInputResult.PageDeltaY`): a page or a box that keeps the turn to itself leaves nothing, and
+  neither does one with Control held, which zooms in a browser and does nothing here yet. The window has
+  no other axis to scroll on. A box that has scrolled is drawn by parsing and laying out the page again, as for
+  any change to it, so what the turns between two frames have scrolled is shown once, with the next frame, or
+  before that when a press or a key comes (`ShowTurnedPage`). A page with no script at all gets a realm for this
+  when its markup has a box that scrolls. One whose boxes scroll by a linked style sheet alone does not, and the
+  wheel goes on scrolling the view there.
 - **History.** The window remembers every page it has shown, fragment included, for as long as it is
   open, and writes it nowhere. The renderer asks it about each link (`VisitedLinkPredicate`), so a
   link to one of them takes its `:visited` colours — only colours, as in a browser, and never where
