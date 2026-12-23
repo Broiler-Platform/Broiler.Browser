@@ -3516,6 +3516,8 @@ internal sealed partial class BrowserApp : IDisposable
             if (_formEditor.Covers(centre))
                 return;
 
+            // The field that is left keeps its own text: from here on the page answers for the next one.
+            _formEditor.Commit();
             ShowPageIfChanged();
             EnsureLayout();
             if (!BeginFormEdit(new PointF(centre.X, centre.Y - (_scrollY / _viewportZoom))) && _formEditor.IsActive)

@@ -131,6 +131,26 @@ public class WindowKeyboardTests
         Assert.Contains("secondmarker second", Painted(window));
     }
 
+    /// <summary>The field that Tab leaves shows what was typed into it. It showed the text of the field that Tab went to.</summary>
+    [Fact(Timeout = 600000)]
+    public void Tab_Leaves_A_Field_With_Its_Own_Text()
+    {
+        using var server = new LoopbackHttpServer();
+        using var window = Open(server,
+            $"<input id=\"field\" value=\"first\" style=\"{Field}\"><input id=\"next\" value=\"second\" style=\"{Field.Replace("top: 0", "top: 40px", StringComparison.Ordinal)}\">",
+            "document.getElementById('next').addEventListener('focus', function () { out.textContent = 'left' + 'marker ' + document.getElementById('field').value; });");
+
+        ClickPage(window, 40, 15);
+        window.Type("X");
+        window.Key("Tab", 0x09);
+        window.Settle();
+
+        Assert.Contains("leftmarker firstX", Painted(window));
+        double top = window.PageArea.Top;
+        Assert.Equal(["firstX"], window.Texts().Where(t => t.At.Y >= top && t.At.Y < top + 35).Select(static t => t.Text));
+        Assert.All(window.Texts().Where(t => t.At.Y >= top + 35 && t.At.Y < top + 75), static t => Assert.Equal("second", t.Text));
+    }
+
     /// <summary>With nothing focused, a key goes to the page's body, as <c>keydown</c> and <c>keypress</c>.</summary>
     [Fact(Timeout = 600000)]
     public void A_Key_With_Nothing_Focused_Reaches_The_Page()
