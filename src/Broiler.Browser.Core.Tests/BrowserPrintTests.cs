@@ -79,6 +79,37 @@ public sealed class BrowserPrintTests
         Assert.Equal("Printing cancelled", window.Status);
     }
 
+    /// <summary>
+    /// A job that ends while the window is drawn is reported all the same. It asks for another frame, and the end of the one
+    /// that is drawn took that back, so the status line went on saying "Print" until something else had the window drawn.
+    /// </summary>
+    [Fact]
+    public void A_Job_That_Ends_While_The_Window_Is_Drawn_Is_Reported()
+    {
+        using var server = new LoopbackHttpServer();
+        server.Map("/page", Reply.Text("<!DOCTYPE html><html><body><p>x</p></body></html>"));
+        using var window = new TestWindow(server.Url("/page"));
+        window.Settle();
+        var result = new TaskCompletionSource<UiPrintResult>();
+        var printer = new FakePrintHost { Result = result.Task };
+        window.PrintHost = printer;
+        window.PressPrint();
+        Assert.True(Assert.IsType<StandardPrintDialog>(window.Session.ModalElement).AcceptPrint());
+        Assert.True(SpinWait.SpinUntil(() => printer.Jobs.Count == 1, TimeSpan.FromSeconds(30)));
+
+        window.Presenting = () =>
+        {
+            // Time for the end of the job to get from its thread to the window.
+            if (result.TrySetResult(UiPrintResult.Printed(1)))
+                Thread.Sleep(100);
+        };
+        window.Paint();
+
+        Assert.True(result.Task.IsCompleted);
+        WaitForPrint(window);
+        Assert.Equal("Printed 1 page", window.Status);
+    }
+
     [Fact]
     public void Without_A_Print_Host_Ctrl_P_Says_So()
     {
@@ -128,6 +159,9 @@ public sealed class BrowserPrintTests
     {
         public List<UiPrintJob> Jobs { get; } = [];
 
+        /// <summary>How a job ends, and when. Without it, all of its pages are printed at once.</summary>
+        public Task<UiPrintResult>? Result { get; init; }
+
         public bool ShowsSystemPrintDialog => false;
 
         public IReadOnlyList<UiPrinterInfo> GetPrinters() => [new UiPrinterInfo("Office", IsDefault: true)];
@@ -137,7 +171,7 @@ public sealed class BrowserPrintTests
         public Task<UiPrintResult> PrintAsync(UiPrintJob job, CancellationToken cancellationToken = default)
         {
             Jobs.Add(job);
-            return Task.FromResult(UiPrintResult.Printed(job.ResolvePages(cancellationToken).PageCount));
+            return Result ?? Task.FromResult(UiPrintResult.Printed(job.ResolvePages(cancellationToken).PageCount));
         }
     }
 }
