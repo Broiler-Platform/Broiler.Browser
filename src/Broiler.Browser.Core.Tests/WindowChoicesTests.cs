@@ -156,6 +156,43 @@ public class WindowChoicesTests
     }
 
     /// <summary>
+    /// A drop-down can have an option without a value, as the one that asks for a choice mostly is, and options that have
+    /// the same value: the page hears which one the user chose, that one stays chosen, and its value is sent. The window
+    /// threw as it drew such a page, which ended the browser.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("<option value=\"\">Choose</option><option value=\"a\">A</option>", -1, "/result?s=")]
+    [InlineData("<option value=\"\">Choose</option><option value=\"a\">A</option>", 1, "/result?s=a")]
+    [InlineData("<option value=\"a\">A</option><option value=\"\">None</option>", 1, "/result?s=")]
+    [InlineData("<option value=\"x\">One</option><option value=\"x\">Two</option>", 1, "/result?s=x")]
+    public void An_Option_Is_Chosen_Whatever_Its_Value_Is(string options, int choice, string sent)
+    {
+        using var server = new LoopbackHttpServer();
+        server.Map("/result", Reply.Text("<!DOCTYPE html><html><body><p>resultmarker</p></body></html>"));
+        server.Map("/page", Reply.Text(
+            "<!DOCTYPE html><html><body style=\"margin: 0\">" +
+            $"<p id=\"out\" style=\"{Out}\">before</p>" +
+            $"<form action=\"/result\"><select id=\"s\" name=\"s\" style=\"position: absolute; left: 0; top: 40px; width: 120px\">{options}</select>" +
+            "<button id=\"go\" style=\"position: absolute; left: 200px; top: 40px; width: 80px; height: 30px\">Go</button></form><script>" +
+            "var out = document.getElementById('out'), s = document.getElementById('s');" +
+            "s.addEventListener('change', function () { out.textContent = 'change' + 'marker ' + s.selectedIndex; });" +
+            "</script></body></html>"));
+
+        using var window = new TestWindow(server.Url("/page"));
+        window.Settle();
+        if (choice >= 0)
+        {
+            Assert.True(window.HostedControls.OfType<StandardComboBox>().Single().SelectIndex(choice));
+            window.Settle();
+            Assert.Contains($"changemarker {choice}", Painted(window));
+        }
+
+        Assert.Equal(Math.Max(choice, 0), window.HostedControls.OfType<StandardComboBox>().Single().SelectedIndex);
+        ClickPage(window, 220, 55);
+        Assert.Equal(sent, Assert.Single(server.RequestsFor("/result")).Target);
+    }
+
+    /// <summary>
     /// What a script does to the page's controls after the window hosted them is what the window's controls show:
     /// a box it ticks, a radio button it checks, the option it selects, the options of a multiple select it
     /// selects. None of them is the user's, so the page hears no <c>change</c> for any (HTML fires none for a
