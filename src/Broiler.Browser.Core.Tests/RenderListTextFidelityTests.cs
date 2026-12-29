@@ -138,7 +138,7 @@ public class RenderListTextFidelityTests
     }
 
     [Fact]
-    public void Svg_Text_Is_Described_By_Its_Measured_Font_Too()
+    public void Svg_Text_Is_Drawn_At_Its_Own_Size()
     {
         const string page = """
             <!DOCTYPE html>
@@ -149,15 +149,14 @@ public class RenderListTextFidelityTests
             </body></html>
             """;
 
-        var (_, commands) = Translate(page);
+        using var renderer = new BImageRenderer();
+        using HtmlGraphicsRenderList list = TranslateToList(page, renderer, out _);
 
-        BRenderCommand.DrawText? svgRun = commands.FirstOrDefault(c => c.Text.Text.Contains("svg", StringComparison.Ordinal));
-        Assert.NotNull(svgRun);
-
-        // SVG synthesises its item with a font size already in CSS pixels, and the font handle it
-        // carries was built at that size in points — so the same rule that fixes HTML text must not
-        // scale this one twice.
-        Assert.Equal(18d, svgRun.Text.Font.Size, 1);
+        // An SVG is drawn into images, and this one is as large as the text in it. The font size of an SVG
+        // is in CSS pixels already, so the rule that fixes HTML text must not scale it a second time: from
+        // the top of its lower-case letters to the bottom of the g, it takes three quarters of that size.
+        BRenderCommand.DrawImage drawn = Assert.Single(list.RenderList.Commands.OfType<BRenderCommand.DrawImage>());
+        Assert.InRange(drawn.Destination.Height, 18 * 0.6, 18 * 0.9);
     }
 
     [Fact]
@@ -176,7 +175,8 @@ public class RenderListTextFidelityTests
             </body></html>
             """;
 
-        using HtmlGraphicsRenderList list = TranslateToList(page, out _);
+        using var renderer = new BImageRenderer();
+        using HtmlGraphicsRenderList list = TranslateToList(page, renderer, out _);
 
         // Gradients, dashed borders, SVG ellipses and diagonal lines all used to be dropped or
         // flattened here; none of them may report as unsupported now.
@@ -198,7 +198,8 @@ public class RenderListTextFidelityTests
 
     private static (List<DrawTextItem> Items, List<BRenderCommand.DrawText> Commands) Translate(string html)
     {
-        using HtmlGraphicsRenderList list = TranslateToList(html, out DisplayList displayList);
+        using var renderer = new BImageRenderer();
+        using HtmlGraphicsRenderList list = TranslateToList(html, renderer, out DisplayList displayList);
 
         return (
             displayList.Items.OfType<DrawTextItem>().Where(t => !string.IsNullOrWhiteSpace(t.Text)).ToList(),
@@ -209,7 +210,8 @@ public class RenderListTextFidelityTests
     /// Lays a page out exactly as <c>BrowserViewport</c> does and runs the same translation, so the
     /// assertions are about the app's real path rather than a reconstruction of it.
     /// </summary>
-    private static HtmlGraphicsRenderList TranslateToList(string html, out DisplayList displayList)
+    /// <param name="renderer">Holds the images of the list, which gives them back when it is disposed. So the list goes first.</param>
+    private static HtmlGraphicsRenderList TranslateToList(string html, BImageRenderer renderer, out DisplayList displayList)
     {
         const int width = 800;
         const int height = 600;
@@ -227,7 +229,6 @@ public class RenderListTextFidelityTests
 
         displayList = container.CreateDisplayList();
 
-        using var renderer = new BImageRenderer();
         return HtmlGraphicsRenderListBuilder.Build(renderer, displayList, new RectangleF(0, 0, width, height));
     }
 }
