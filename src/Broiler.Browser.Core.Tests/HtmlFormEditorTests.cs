@@ -4,6 +4,7 @@ using Broiler.Graphics;
 using Broiler.Graphics.Geometry;
 using Broiler.Input;
 using Broiler.Input.Keyboard;
+using Broiler.Layout.IR;
 using Broiler.UI;
 using Broiler.UI.Panel.Standard;
 using Broiler.UI.Standard;
@@ -179,11 +180,12 @@ public class HtmlFormEditorTests
         Assert.False(editor.IsActive);
         Assert.Equal(UiVisibility.Collapsed, editor.Editor.Visibility);
 
-        string html = container.GetHtml();
-        Assert.Contains("value=\"broiler browser\"", html);
-        // Serialization writes the box's laid-out words, so this also pins that the
-        // typed text is what the renderer will paint once the overlay is gone.
-        Assert.Contains(">broiler browser<", html);
+        Assert.Contains("value=\"broiler browser\"", container.GetHtml());
+
+        // The typed text is what the renderer paints once the overlay is gone.
+        container.PerformLayout(new RectangleF(0, 0, 600, 200));
+        string painted = string.Join(' ', container.CreateDisplayList().Items.OfType<DrawTextItem>().Select(static item => item.Text.Trim()));
+        Assert.Contains("broiler browser", painted, StringComparison.Ordinal);
     }
 
     [Fact(Timeout = 600000)]

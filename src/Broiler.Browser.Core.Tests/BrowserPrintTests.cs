@@ -52,6 +52,33 @@ public sealed class BrowserPrintTests
         Assert.Equal("Printed 2 pages", window.Status);
     }
 
+    /// <summary>
+    /// A page is printed with its styles, and with each text once: what a style puts before an element, and the value of a
+    /// field. The page is made of the HTML that the renderer writes, which had lost the styles, and had such texts in it
+    /// beside what makes them. Nor is the value of a hidden field printed as a text.
+    /// </summary>
+    [Fact]
+    public void A_Page_Prints_With_Its_Styles_And_Each_Text_Once()
+    {
+        using var server = new LoopbackHttpServer();
+        server.Map("/page", Reply.Text(
+            "<!DOCTYPE html><html><head><style>div > .no { display: none } p::before { content: 'generatedmarker' }</style></head><body>" +
+            $"<div><p>{Marker("shown")}</p><p class=\"no\">{Marker("hidden")}</p></div>" +
+            $"<input value=\"{Marker("value")}\"><input style=\"display: none\" value=\"{Marker("secret")}\"></body></html>"));
+        using var window = new TestWindow(server.Url("/page"));
+        window.Settle();
+        window.PrintHost = new FakePrintHost();
+
+        window.PressPrint();
+
+        StandardPrintDialog dialog = Assert.IsType<StandardPrintDialog>(window.Session.ModalElement);
+        Assert.Equal(1, dialog.Pages!.PageCount);
+        Assert.Equal("generatedmarker shownmarker valuemarker", Painted(dialog.Pages.GetPage(0)));
+
+        dialog.Cancel();
+        WaitForPrint(window);
+    }
+
     [Fact]
     public void A_Long_Page_Runs_Onto_Pages_That_Each_Hold_Only_Their_Own_Band()
     {

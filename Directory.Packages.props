@@ -25,8 +25,8 @@
   <ItemGroup>
     <!-- Broiler.HTML and Broiler.HtmlBridge are built on the same parser, CSS and layout, so they are raised together with
          these. One that is built on other versions can miss a member of them when it runs. -->
-    <PackageVersion Include="Broiler.HTML.Graphics" Version="0.1.0-preview.41" />
-    <PackageVersion Include="Broiler.HTML.Image" Version="0.1.0-preview.41" />
+    <PackageVersion Include="Broiler.HTML.Graphics" Version="0.1.0-preview.42" />
+    <PackageVersion Include="Broiler.HTML.Image" Version="0.1.0-preview.42" />
     <PackageVersion Include="Broiler.HtmlBridge.Core" Version="$(BroilerHtmlBridgeVersion)" />
     <PackageVersion Include="Broiler.HtmlBridge.Dom" Version="$(BroilerHtmlBridgeVersion)" />
     <PackageVersion Include="Broiler.HtmlBridge.Scripting" Version="$(BroilerHtmlBridgeVersion)" />
