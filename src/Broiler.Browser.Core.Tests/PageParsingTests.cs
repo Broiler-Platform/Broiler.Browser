@@ -40,20 +40,33 @@ public class PageParsingTests
         </body></html>
         """;
 
+    // Broiler.Dom.Html 0.1.0-preview.8 paints "span-x-svg-titles-0-head-titles-2-title-PageIcon".
     [Fact(Timeout = 600000)]
-    public void The_Window_Builds_The_Tree_A_Browser_Builds()
+    public void The_Window_Builds_The_Tree_A_Browser_Builds() =>
+        AssertPaints("span-xy-svg-titles-1-head-titles-1-title-Page", Page);
+
+    /// <summary>
+    /// A <c>/&gt;</c> closes no HTML element, so what comes after a <c>&lt;div/&gt;</c> is in it, as in a browser. Up to
+    /// Broiler.Dom.Html 0.1.0-preview.20 it was beside it.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void What_Comes_After_A_Self_Closing_Div_Is_In_It() =>
+        AssertPaints("parent-is-div", """
+            <!DOCTYPE html>
+            <html><body><section id="section"><div id="div"/><b id="after">x</b></section><p id="out">not-run</p>
+            <script>document.getElementById('out').textContent = 'parent-is-' + document.getElementById('after').parentNode.id;</script>
+            </body></html>
+            """);
+
+    private static void AssertPaints(string expected, string page)
     {
         string path = Path.Combine(Path.GetTempPath(), $"broiler-page-parsing-{Guid.NewGuid():N}.html");
-        File.WriteAllText(path, Page);
+        File.WriteAllText(path, page);
 
         try
         {
             string painted = RunLoadPainted(new Uri(path).AbsoluteUri);
-
-            // Broiler.Dom.Html 0.1.0-preview.8 paints "span-x-svg-titles-0-head-titles-2-title-PageIcon".
-            Assert.True(
-                painted.Contains("span-xy-svg-titles-1-head-titles-1-title-Page", StringComparison.Ordinal),
-                $"The window painted: {painted}");
+            Assert.True(painted.Contains(expected, StringComparison.Ordinal), $"The window painted: {painted}");
         }
         finally
         {
