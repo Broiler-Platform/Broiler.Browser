@@ -60,6 +60,28 @@ public class WindowClickTests
     }
 
     /// <summary>
+    /// A click runs the code of an <c>onclick</c> attribute, and of one with another name none. With a KELVIN SIGN for its
+    /// <c>k</c>, the name passes a filter that looks for <c>onclick</c>, and in a browser it is no handler. Up to
+    /// Broiler.Dom.Html 0.1.0-preview.20 the parser made a <c>k</c> of that sign, and the code ran.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("onclick", "ranmarker")]
+    [InlineData("onclic\u212A", "beforemarker")]
+    public void A_Click_Runs_A_Handler_Only_By_Its_Name(string attribute, string expected)
+    {
+        using var server = new LoopbackHttpServer();
+        server.Map("/page", Reply.Text(
+            "<!DOCTYPE html><html><head><meta charset=\"utf-8\"></head><body style=\"margin: 0\">" +
+            $"<p style=\"{Box}\" {attribute}=\"this.textContent = 'ran' + 'marker'\">beforemarker</p></body></html>"));
+        using var window = new TestWindow(server.Url("/page"));
+        window.Settle();
+
+        ClickPage(window, 40, 30);
+
+        Assert.Equal(expected, Painted(window).Split(' ').Single(static word => word.EndsWith("marker", StringComparison.Ordinal)));
+    }
+
+    /// <summary>
     /// A click in a frame runs the frame's own listener, as the frame's script, and the window shows
     /// the frame as the listener left it -- the shape of reCAPTCHA's checkbox: a page's script embeds
     /// a frame, the frame's script builds a checkbox out of a <c>span</c> and listens for its click.

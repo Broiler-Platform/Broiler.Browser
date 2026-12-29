@@ -263,6 +263,10 @@ internal sealed partial class BrowserApp : IDisposable
         ReportFinishedPrint();
         BRenderList frame = _session.RenderFrame();
 
+        // A print job that ended meanwhile asked for a frame that reports it, and the end of this one took that back.
+        if (Volatile.Read(ref _finishedPrint) is not null)
+            _host.RequestInvalidate();
+
         LoadProgress? painted = _progressAwaitingPaint;
         if (painted is not null)
         {

@@ -30,7 +30,7 @@ internal sealed class TestWindow : IDisposable
             static () => new BSize(800, 600),
             static () => 1.0,
             static () => { },
-            static _ => { },
+            _ => Presenting?.Invoke(),
             action => { _posted.Enqueue(action); return true; },
             setClipboardText: copyText);
         _app = new BrowserApp(_host, () => _renderer, url, active => _tickArmed = active);
@@ -210,6 +210,9 @@ internal sealed class TestWindow : IDisposable
 
     /// <summary>True while a print dialog is open or its job is being handed over.</summary>
     public bool IsPrinting => _app.IsPrinting;
+
+    /// <summary>Called with each frame that is drawn, just before the window is told that it is.</summary>
+    public Action? Presenting { private get; set; }
 
     /// <summary>What the status line says.</summary>
     public string Status => _app.Status;

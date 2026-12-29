@@ -86,15 +86,15 @@ public sealed class AnalysisInspectorTests
     }
 
     /// <summary>
-    /// normalize.css's focus ring: a vendor-prefixed pseudo-class, which Broiler.CSS guesses matches
-    /// every element, so every button gets the outline. Each kind is reported with the first rule's place.
+    /// <c>:defined</c>, which Broiler.CSS guesses matches every element, so one that no script has defined gets
+    /// the outline too. Each kind is reported with the first rule's place.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void A_Selector_The_Engine_Does_Not_Model_Is_Named_With_Its_Place()
     {
         const string Css = "p { color: red; }\n" +
-            "button:-moz-focusring,\n[type=\"button\"]:-moz-focusring { outline: 1px dotted; }\n" +
-            "@media screen { input::placeholder { color: gray; } }\n" +
+            "my-button:defined,\n[type=\"button\"]:defined { outline: 1px dotted; }\n" +
+            "@media screen { input::file-selector-button { color: gray; } }\n" +
             "a:hover, p:bogus { color: blue; }\n";
 
         var report = CssInspector.Inspect(
@@ -104,10 +104,10 @@ public sealed class AnalysisInspectorTests
             requestedFonts: new Dictionary<string, int>());
 
         Assert.Equal(
-            ["guessed :-moz-focusring ×2 site.css 2:1", "unstyled pseudo-element ::placeholder ×1 site.css 4:17",
+            ["guessed :defined ×2 site.css 2:1", "unstyled pseudo-element ::file-selector-button ×1 site.css 4:17",
              "invalid :bogus ×1 site.css 5:1", "interactive :hover ×1 site.css 5:1"],
             report.SelectorGaps.Select(static g => $"{g.Kind} {g.Part} ×{g.Selectors} {g.FirstSource}"));
-        Assert.Equal("button:-moz-focusring", report.SelectorGaps[0].Example);
+        Assert.Equal("my-button:defined", report.SelectorGaps[0].Example);
     }
 
     [Theory(Timeout = 600000)]
@@ -248,8 +248,8 @@ public sealed class AnalysisInspectorTests
 
     /// <summary>
     /// The document as fetched is parsed with its parse errors, each located by line and column and
-    /// saying what Broiler's parser did: the two end tags that match no open element are repaired as a
-    /// browser repairs them, and the <c>&lt;section/&gt;</c> is where it departs from one.
+    /// saying what Broiler's parser did, which is what a browser does: the two end tags that match no
+    /// open element are repaired, and the <c>&lt;section/&gt;</c> stays open up to the end.
     /// </summary>
     [Fact(Timeout = 600000)]
     public void A_Parse_Error_Is_Located_And_Says_What_The_Parser_Did()
@@ -260,11 +260,11 @@ public sealed class AnalysisInspectorTests
 
         Assert.Equal(report.ParseErrors.Count, report.ParseErrorCount);
         Assert.Equal(
-            ["unexpected-end-tag@3:13", "unexpected-end-tag@3:25", "non-void-html-element-start-tag-with-trailing-solidus@4:1"],
+            ["unexpected-end-tag@3:13", "unexpected-end-tag@3:25", "non-void-html-element-start-tag-with-trailing-solidus@4:1", "unclosed-element@4:1"],
             report.ParseErrors.Select(static e => $"{e.Code}@{e.Line}:{e.Column}"));
         Assert.Contains("stands for an empty one, as in a browser", report.ParseErrors[0].Message, StringComparison.Ordinal);
         Assert.Contains("matches no open element and is ignored", report.ParseErrors[1].Message, StringComparison.Ordinal);
-        Assert.Contains("where this parser closes it at once", report.ParseErrors[2].Message, StringComparison.Ordinal);
+        Assert.Contains("the '/' is ignored, and the element stays open", report.ParseErrors[2].Message, StringComparison.Ordinal);
         Assert.Equal(new TagCount("unexpected-end-tag", 2), report.ParseErrorsByCode[0]);
     }
 
@@ -293,11 +293,11 @@ public sealed class AnalysisInspectorTests
     }
 
     /// <summary>
-    /// An end tag that matches no open element is repaired as a browser repairs it, so it is
-    /// information. A <c>&lt;div/&gt;</c>, which Broiler closes and a browser leaves open, is still a warning.
+    /// An end tag that matches no open element is repaired as a browser repairs it, and a
+    /// <c>&lt;div/&gt;</c> is left open as a browser leaves it, so both are information.
     /// </summary>
     [Fact(Timeout = 600000)]
-    public void A_Stray_End_Tag_Is_Information_And_A_Self_Closed_Div_A_Warning()
+    public void A_Stray_End_Tag_And_A_Self_Closed_Div_Are_Information()
     {
         var report = new AnalysisReport
         {
@@ -313,7 +313,7 @@ public sealed class AnalysisInspectorTests
         Assert.Equal(FindingSeverity.Info, stray.Severity);
         Assert.Contains("line 2, column 7: </span> matches no open element and is ignored", stray.Detail, StringComparison.Ordinal);
         var selfClosed = Assert.Single(findings, static f => f.Title.Contains("like <div/>", StringComparison.Ordinal));
-        Assert.Equal(FindingSeverity.Warning, selfClosed.Severity);
+        Assert.Equal(FindingSeverity.Info, selfClosed.Severity);
     }
 
     /// <summary>

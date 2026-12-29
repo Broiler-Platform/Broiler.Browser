@@ -52,6 +52,33 @@ public sealed class BrowserPrintTests
         Assert.Equal("Printed 2 pages", window.Status);
     }
 
+    /// <summary>
+    /// A page is printed with its styles, and with each text once: what a style puts before an element, and the value of a
+    /// field. The page is made of the HTML that the renderer writes, which had lost the styles, and had such texts in it
+    /// beside what makes them. Nor is the value of a hidden field printed as a text.
+    /// </summary>
+    [Fact]
+    public void A_Page_Prints_With_Its_Styles_And_Each_Text_Once()
+    {
+        using var server = new LoopbackHttpServer();
+        server.Map("/page", Reply.Text(
+            "<!DOCTYPE html><html><head><style>div > .no { display: none } p::before { content: 'generatedmarker' }</style></head><body>" +
+            $"<div><p>{Marker("shown")}</p><p class=\"no\">{Marker("hidden")}</p></div>" +
+            $"<input value=\"{Marker("value")}\"><input style=\"display: none\" value=\"{Marker("secret")}\"></body></html>"));
+        using var window = new TestWindow(server.Url("/page"));
+        window.Settle();
+        window.PrintHost = new FakePrintHost();
+
+        window.PressPrint();
+
+        StandardPrintDialog dialog = Assert.IsType<StandardPrintDialog>(window.Session.ModalElement);
+        Assert.Equal(1, dialog.Pages!.PageCount);
+        Assert.Equal("generatedmarker shownmarker valuemarker", Painted(dialog.Pages.GetPage(0)));
+
+        dialog.Cancel();
+        WaitForPrint(window);
+    }
+
     [Fact]
     public void A_Long_Page_Runs_Onto_Pages_That_Each_Hold_Only_Their_Own_Band()
     {
@@ -77,6 +104,37 @@ public sealed class BrowserPrintTests
         dialog.Cancel();
         WaitForPrint(window);
         Assert.Equal("Printing cancelled", window.Status);
+    }
+
+    /// <summary>
+    /// A job that ends while the window is drawn is reported all the same. It asks for another frame, and the end of the one
+    /// that is drawn took that back, so the status line went on saying "Print" until something else had the window drawn.
+    /// </summary>
+    [Fact]
+    public void A_Job_That_Ends_While_The_Window_Is_Drawn_Is_Reported()
+    {
+        using var server = new LoopbackHttpServer();
+        server.Map("/page", Reply.Text("<!DOCTYPE html><html><body><p>x</p></body></html>"));
+        using var window = new TestWindow(server.Url("/page"));
+        window.Settle();
+        var result = new TaskCompletionSource<UiPrintResult>();
+        var printer = new FakePrintHost { Result = result.Task };
+        window.PrintHost = printer;
+        window.PressPrint();
+        Assert.True(Assert.IsType<StandardPrintDialog>(window.Session.ModalElement).AcceptPrint());
+        Assert.True(SpinWait.SpinUntil(() => printer.Jobs.Count == 1, TimeSpan.FromSeconds(30)));
+
+        window.Presenting = () =>
+        {
+            // Time for the end of the job to get from its thread to the window.
+            if (result.TrySetResult(UiPrintResult.Printed(1)))
+                Thread.Sleep(100);
+        };
+        window.Paint();
+
+        Assert.True(result.Task.IsCompleted);
+        WaitForPrint(window);
+        Assert.Equal("Printed 1 page", window.Status);
     }
 
     [Fact]
@@ -128,6 +186,9 @@ public sealed class BrowserPrintTests
     {
         public List<UiPrintJob> Jobs { get; } = [];
 
+        /// <summary>How a job ends, and when. Without it, all of its pages are printed at once.</summary>
+        public Task<UiPrintResult>? Result { get; init; }
+
         public bool ShowsSystemPrintDialog => false;
 
         public IReadOnlyList<UiPrinterInfo> GetPrinters() => [new UiPrinterInfo("Office", IsDefault: true)];
@@ -137,7 +198,7 @@ public sealed class BrowserPrintTests
         public Task<UiPrintResult> PrintAsync(UiPrintJob job, CancellationToken cancellationToken = default)
         {
             Jobs.Add(job);
-            return Task.FromResult(UiPrintResult.Printed(job.ResolvePages(cancellationToken).PageCount));
+            return Result ?? Task.FromResult(UiPrintResult.Printed(job.ResolvePages(cancellationToken).PageCount));
         }
     }
 }

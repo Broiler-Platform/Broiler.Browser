@@ -71,9 +71,9 @@ What the findings look for:
 
 - **HTML** — quirks mode and the doctype that caused it; the parse errors of the document as
   fetched, each with its code, line and column and what Broiler.Dom.Html's parser did about it, the
-  repairs that change what renders as findings of their own (an element whose end tag never comes, a
-  `<div/>`, which Broiler closes and a browser leaves open, and, as information, an end tag that
-  matches no open element, which Broiler repairs as a browser does);
+  repairs that change what renders as findings of their own (an element whose end tag never comes,
+  and, as information, what Broiler repairs as a browser does: a `<div/>`, which stays open, and an
+  end tag that matches no open element);
   duplicate ids, elements HTML does not define, obsolete and custom elements, `<script>` elements of
   a type nothing runs, and stylesheets, images and frames that did not load.
 - **CSS** — parse problems located by line and column in their own sheet (`style` attributes
@@ -81,8 +81,8 @@ What the findings look for:
   style engine dropped while it cascaded, unknown at-rules, and each `font-family` list whose first
   font is neither declared by `@font-face` nor installed. Every selector is put to Broiler.CSS's own
   account of what it models (`CssSelectorMatcher.DescribeGaps`): a pseudo-class it guesses at matches
-  every element — `button:-moz-focusring` outlines every button — and is a warning; one it never
-  matches where a browser can (`:placeholder-shown`, `:target`), a pseudo-element it does not render
+  every element — `my-tag:defined` one that no script has defined, too — and is a warning; one it
+  never matches where a browser can (`:playing`, `:state()`), a pseudo-element it does not render
   and a pseudo-class no browser supports are listed with the first rule's place.
 - **JavaScript** — failures grouped by what failed, the platform features they name, unhandled
   promise rejections, exceptions the page caught itself, the load window not settling, a navigation
