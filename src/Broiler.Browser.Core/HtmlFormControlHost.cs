@@ -560,11 +560,13 @@ internal sealed class HtmlFormControlHost
         foreach (DomElement option in Options(select))
         {
             string text = (option.TextContent ?? string.Empty).Trim();
-            // An option with no value attribute submits its text.
-            string value = option.GetAttribute("value") ?? text;
 
-            values.Add(value);
-            items.Add(new UiComboBoxItem(value, text));
+            // Options can repeat a value, or have an empty one; the combo box needs unique ids, so index them.
+            string itemId = items.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            items.Add(new UiComboBoxItem(itemId, text));
+
+            // An option with no value attribute submits its text.
+            values.Add(option.GetAttribute("value") ?? text);
         }
 
         int selected = ShownOption(select, id, name);

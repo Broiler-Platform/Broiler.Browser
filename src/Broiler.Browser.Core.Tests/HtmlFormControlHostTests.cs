@@ -368,7 +368,29 @@ public class HtmlFormControlHostTests
 
         StandardComboBox combo = Assert.IsType<StandardComboBox>(Assert.Single(host.Controls));
         Assert.Equal(["Red", "Green", "Blue"], combo.Items.Select(i => i.Text));
-        Assert.Equal(["r", "g", "b"], combo.Items.Select(i => i.Id));
+    }
+
+    /// <summary>
+    /// The options are shown whatever their values are. A value was the ID of its item, which may be neither empty nor used
+    /// twice, so the window could not draw a page with such options.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("<option value=''>Choose</option><option value='a'>A</option>", "Choose|A")]
+    [InlineData("<option></option><option>A</option>", "|A")]
+    [InlineData("<option value='x'>One</option><option value='x'>Two</option>", "One|Two")]
+    [InlineData("<option>Same</option><option>Same</option>", "Same|Same")]
+    [InlineData("", "")]
+    public void ASelectShowsItsOptionsWhateverTheirValuesAre(string options, string texts)
+    {
+        using TestUiSession session = new();
+        using HtmlContainer container = LayOut($"<html><body><form><select name='s'>{options}</select></form></body></html>");
+        (HtmlFormControlHost host, _, _) = Create(session);
+
+        host.Rebuild(container.GetHtml());
+
+        StandardComboBox combo = Assert.IsType<StandardComboBox>(Assert.Single(host.Controls));
+        Assert.Equal(texts, string.Join('|', combo.Items.Select(i => i.Text)));
+        Assert.Equal(options.Length == 0 ? -1 : 0, combo.SelectedIndex);
     }
 
     [Fact(Timeout = 600000)]
@@ -382,7 +404,7 @@ public class HtmlFormControlHostTests
 
         StandardComboBox combo = host.Controls.OfType<StandardComboBox>().Single();
         Assert.Equal(1, combo.SelectedIndex);
-        Assert.Equal("g", combo.SelectedItem?.Id);
+        Assert.Equal("Green", combo.SelectedItem?.Text);
     }
 
     [Fact(Timeout = 600000)]
@@ -404,12 +426,13 @@ public class HtmlFormControlHostTests
     {
         using TestUiSession session = new();
         using HtmlContainer container = LayOut(
-            "<html><body><form><select name='s'><option>Plain</option></select></form></body></html>");
-        (HtmlFormControlHost host, _, _) = Create(session);
+            "<html><body><form><select name='s'><option>First</option><option>Plain</option></select></form></body></html>");
+        (HtmlFormControlHost host, HtmlFormState state, _) = Create(session);
 
         host.Rebuild(container.GetHtml());
 
-        Assert.Equal("Plain", host.Controls.OfType<StandardComboBox>().Single().SelectedItem?.Id);
+        Assert.True(host.Controls.OfType<StandardComboBox>().Single().SelectIndex(1));
+        Assert.Equal("Plain", state.GetSelectedValue($"{HtmlPostProcessor.SyntheticIdPrefix}0", "s"));
     }
 
     [Fact(Timeout = 600000)]
