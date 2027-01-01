@@ -270,6 +270,28 @@ public sealed class PageAnalysisTests : IDisposable
     }
 
     /// <summary>
+    /// The layout knows nothing of a timeline, and that matters only to a page that names one. <c>animation: fade 1s</c> sets
+    /// <c>animation-timeline</c> to its initial value, and the same goes for the start and the end of its range.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public async Task An_Initial_Value_Is_Not_Reported_As_Ignored()
+    {
+        var (_, _, report, _) = await AnalyzeAsync(_pages.Write("animation.html", """
+            <!DOCTYPE html>
+            <html><head><title>Animation</title><style>
+            @keyframes fade { from { opacity: 0 } }
+            p { animation: fade 1s }
+            div { animation-timeline: scroll() }
+            </style></head><body><p>Fades in</p><div>Follows the scroll position</div></body></html>
+            """), window: false);
+
+        var ignored = report.GetProperty("css").GetProperty("notAppliedByLayout").EnumerateArray()
+            .Select(static u => u.GetProperty("property").GetString() + ": " + u.GetProperty("value").GetString());
+
+        Assert.Equal(["animation-timeline: scroll()"], ignored);
+    }
+
+    /// <summary>
     /// The page is shown in the browser window as well, and a plain page looks the same there as in
     /// the analysis's own render: the window image is written and no finding compares the two.
     /// </summary>
