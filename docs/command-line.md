@@ -94,8 +94,8 @@ What the findings look for:
   with no size, and elements placed off the page — each named as `tag#id.class` with its ancestors.
   And the CSS the layout engine did not apply as written, as it reported it while it styled the
   rendered page (`LayoutDiagnostics`): the properties it ignored, with example values — those a
-  screenshot would not show anyway (`cursor`, `transition`, scrolling) told apart — and the features
-  it laid out as something simpler.
+  screenshot would not show anyway (`cursor`, `transition`, scrolling) told apart, and initial
+  values left out — and the features it laid out as something simpler.
 - **Render and network** — the renderer's own error reports, each saying what failed and the
   exception, failed requests, and phases that took longer than ten seconds. And the page as the
   browser window shows it: when 5 % or more of the window's page area differs from the analysis's

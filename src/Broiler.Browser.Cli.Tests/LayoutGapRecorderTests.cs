@@ -23,7 +23,7 @@ public sealed class LayoutGapRecorderTests
             var recorder = new LayoutGapRecorder();
             using (recorder.Listen())
             {
-                foreach (var value in (string[])["blur(4px)", "blur(4px)", "blur(8px)", "none", "blur(1px)"])
+                foreach (var value in (string[])["blur(4px)", "blur(4px)", "blur(8px)", "blur(2px)", "blur(1px)"])
                     LayoutDiagnostics.PropertyNotModeled!("backdrop-filter", value);
                 LayoutDiagnostics.PropertyNotModeled!("accent-color", "red");
                 LayoutDiagnostics.FallbackTaken!("grid", "grid-template-columns: repeat(auto-fill, 1fr)");
@@ -32,7 +32,7 @@ public sealed class LayoutGapRecorderTests
             LayoutDiagnostics.PropertyNotModeled!("after-listening", "x");
 
             Assert.Equal(
-                ["backdrop-filter ×5: blur(4px) | blur(8px) | none", "accent-color ×1: red"],
+                ["backdrop-filter ×5: blur(4px) | blur(8px) | blur(2px)", "accent-color ×1: red"],
                 recorder.NotModeled.Select(static u => $"{u.Property} ×{u.Count}: {u.Value}"));
             Assert.Equal("grid", Assert.Single(recorder.Fallbacks).Property);
             Assert.Same(previous, LayoutDiagnostics.PropertyNotModeled);

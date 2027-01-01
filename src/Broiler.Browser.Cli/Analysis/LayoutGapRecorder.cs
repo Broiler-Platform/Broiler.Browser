@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Broiler.CSS.Dom;
 using Broiler.Layout.Diagnostics;
 
 namespace Broiler.Cli.Analysis;
@@ -19,6 +20,10 @@ namespace Broiler.Cli.Analysis;
 /// elements is a thousand reports. They are counted by property (or feature), keeping the first few
 /// distinct values as examples, which bounds the memory a large page can take.
 /// </para>
+/// <para>
+/// <b>Not an initial value.</b> Nothing is lost when the layout ignores one, and most of them nobody wrote:
+/// <c>animation: fade 1s</c> sets <c>animation-timeline</c> to <c>auto</c>.
+/// </para>
 /// </remarks>
 internal sealed class LayoutGapRecorder
 {
@@ -35,7 +40,8 @@ internal sealed class LayoutGapRecorder
         var previousFallback = LayoutDiagnostics.FallbackTaken;
         LayoutDiagnostics.PropertyNotModeled = (property, value) =>
         {
-            _notModeled.Add(property, value);
+            if (!IsInitial(property, value))
+                _notModeled.Add(property, value);
             previousNotModeled?.Invoke(property, value);
         };
         LayoutDiagnostics.FallbackTaken = (feature, detail) =>
@@ -56,6 +62,9 @@ internal sealed class LayoutGapRecorder
 
     /// <summary>The features the layout engine laid out as something simpler, most reported first.</summary>
     public IReadOnlyList<CssUsage> Fallbacks => _fallbacks.Snapshot("layout");
+
+    private static bool IsInitial(string property, string value) =>
+        CssComputedDefaults.InitialValues.TryGetValue(property, out string? initial) && string.Equals(initial, value, StringComparison.OrdinalIgnoreCase);
 
     private sealed class Tally
     {
