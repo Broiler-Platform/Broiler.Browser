@@ -30,6 +30,10 @@ name: Release
 # assembly inside one file, nothing to install, nothing beside it. It is not trimmed, for
 # the same reflection.
 #
+# The Release-VM configuration has no Broiler.JS, and its publish is NativeAOT and starts
+# (eng/Broiler.NativeAot.props, ci.yml's native-aot job). It is on Broiler.VM, which is
+# experimental, and is not released from here.
+#
 # The optimizations live in the head projects, so this workflow, ci.yml's publish job and a
 # publish from Visual Studio all get them. Both desktop variants are ReadyToRun (startup
 # on precompiled code; 31% less time to a finished page, 31 MB more executable) with tiered

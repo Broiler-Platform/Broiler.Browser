@@ -121,7 +121,7 @@ optimisation) and one axis, in [`eng/Broiler.Configurations.props`](eng/Broiler.
 | `Debug` / `Release` | — | solution or project |
 | `Debug-Linux` / `Release-Linux` | pins `linux-x64` on the Linux head | project only |
 | `Debug-Windows` / `Release-Windows` | pins `win-x64` on the Windows head | project only |
-| `Debug-VM` / `Release-VM` | selects the experimental Broiler.VM JavaScript profile for testing | solution or project |
+| `Debug-VM` / `Release-VM` | runs pages on Broiler.VM instead of Broiler.JS (experimental); a publish of `Release-VM` is Native AOT | solution or project |
 
 The runtime-identifier-pinned pairs are absent from the solutions on purpose — they are published
 per project, and a solution-level build of a configuration a `.slnx` does not declare fails
@@ -131,7 +131,16 @@ per project, and a solution-level build of a configuration a `.slnx` does not de
 dotnet build Broiler.Windows.Browser.slnx -c Debug-VM
 ```
 
-See the [VM profile guide](docs/vm-javascript-profile.md) for the experimental engine paths. Normal page loads still use Broiler.JS.
+Under that pair every script of a page runs on Broiler.VM, which compiles it to machine code, and there is no
+Broiler.JS in the build. That lets .NET compile the rest ahead of time. This makes one executable of it, which
+needs no .NET installed (and, to be made, the C++ workload of Visual Studio, or `clang` on Linux):
+
+```bash
+dotnet publish src/Broiler.Browser.Windows/Broiler.Browser.Windows.csproj -c Release-VM -r win-x64
+```
+
+The [VM configurations guide](docs/vm-javascript-profile.md) says what is different on that engine. The other
+configurations, and the releases, use Broiler.JS.
 
 ## Printing
 
@@ -163,10 +172,9 @@ does not drag in another platform's backends.
 | `Broiler.Traffic.Tests.slnx` | `src/Broiler.Traffic.Tests` | 2 |
 
 The components are packages, and a package is not a project a solution lists, so each solution
-holds only this repository's own projects. The Broiler.VM JavaScript profile and the script engine
-over it arrive as the `Broiler.HtmlBridge.Scripting.Vm` package, which `src/Broiler.Browser.Core`
-references only under `Debug-VM`/`Release-VM`: those two configurations change what is restored,
-not what a solution lists.
+holds only this repository's own projects. That goes for the JavaScript engine too: `src/Broiler.Browser.Core`
+references `Broiler.HtmlBridge.Scripting.Vm` under `Debug-VM`/`Release-VM`, and `Broiler.HtmlBridge.Scripting`
+under every other configuration. Those two change what is restored, not what a solution lists.
 
 The solutions are **generated, not hand-edited**. `eng/solutions.json` declares each entry
 point and the platform boundaries it must not cross; `scripts/update-solutions.ps1` walks
@@ -204,9 +212,11 @@ the manifest too: `"folders": false` lists its projects at the root instead of u
 - **Tests** — the shared chrome's suite and the command line's, on both hosts, because the
   shared chrome does clipboard and file-dialog work that is easy to make accidentally
   platform-specific.
-- **VM profile** — the suite on Linux and the Windows head under `Release-VM`. The engine's own
-  tests left with it for Broiler.HtmlBridge; what the suite asks here is the embedder's question,
-  the browser's host code run against the VM script engine that configuration selects.
+- **VM profile** — both suites on both hosts, and the Windows head, under `Release-VM`. The engine's own
+  tests left with it for Broiler.HtmlBridge; what the suites ask here is the embedder's question,
+  the browser's host code run on the engine that configuration selects.
+- **Native AOT** — `Release-VM` published for `win-x64` and `linux-x64`: the head, which then has to show a page
+  and run its scripts, and the command line, which has to capture, evaluate and analyze pages.
 - **Android head** — a separate job, since it pays for the `android` workload. It runs the two
   graph checks for its own solution, which the other job cannot evaluate without the workload.
 - **Publish** — `Release-Windows` and `Release-Linux`, the runtime-identifier-pinned
@@ -237,7 +247,7 @@ The self-contained desktop executables are single files: the .NET runtime and ev
 one file, nothing to install. The framework-dependent variants are the same heads published with
 `--self-contained false`: a folder without the runtime, much smaller, that needs the .NET 10
 runtime installed. Neither is NativeAOT, as Broiler.Writer's are, because Broiler.JS does not
-start under NativeAOT.
+start under NativeAOT. A publish of `Release-VM` is, on Broiler.VM, and no release has one yet.
 
 The release optimizations are set in the head projects, so CI and a publish from Visual Studio get
 them too:
@@ -303,12 +313,13 @@ Broiler.Layout and Broiler.VM — were replaced by their packages in September 2
 | `Broiler.UI` | Platform-neutral retained-mode UI toolkit |
 | `Broiler.HTML` | Modular HTML/CSS renderer |
 | `Broiler.Net` | Cookie engine, site resolution and the profile's HTTP transport (`BrowserNetworkSession`). `Broiler.HTML` and `Broiler.HtmlBridge` depend on it too |
-| `Broiler.HtmlBridge` | The HTML control: the DOM bridge, JSEAL and the two engine providers. Extracted from `src/` on 2026-09-16 — nothing in it was about being a browser, so this repository is now one embedder of it rather than its owner. Reached from `src/Broiler.Browser.Core` through `Broiler.HtmlBridge.Scripting` |
+| `Broiler.HtmlBridge` | The HTML control: the DOM bridge, and a script engine on each of the two JavaScript engines, which it reaches through the contracts and providers of `Broiler.JSeal`. Extracted from `src/` on 2026-09-16 — nothing in it was about being a browser, so this repository is now one embedder of it rather than its owner. Reached from `src/Broiler.Browser.Core` through `Broiler.HtmlBridge.Scripting`, or `Broiler.HtmlBridge.Scripting.Vm` under `-VM` |
 | `Broiler.JS` | JavaScript parser, compiler, runtime and built-ins |
 | `Broiler.VM` | Generic execution core — a host for language profiles, not a language. Owns profile selection, bounded loading, the verification boundary, the execution lifecycle, resource authority and diagnostics; owns no opcode set, value representation or language semantics |
 
 `Broiler.VM` is reached by the browser heads **only under the `Debug-VM` and `Release-VM`
-configurations**, through the `Broiler.HtmlBridge.Scripting.Vm` package. It remains a separate clean-room
+configurations**, through the `Broiler.HtmlBridge.Scripting.Vm` package, and runs pages there in the place of
+`Broiler.JS`, which those builds do not have. It remains a separate clean-room
 component with its own roadmap, `Broiler.JS` does not depend on it, and neither depends on the
 other. Its two language profiles — JavaScript and WebAssembly — are product projects of that
 component; the browser reaches the JavaScript one and none of the WebAssembly one, which every

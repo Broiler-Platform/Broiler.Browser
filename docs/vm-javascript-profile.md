@@ -1,14 +1,16 @@
 # The `Debug-VM` and `Release-VM` configurations
 
-These two configurations build the browser against the **Broiler.VM JavaScript profile** instead
-of Broiler.JS. Everything else — the DOM, layout, graphics, the shell — is unchanged.
-
-```bash
-dotnet build Broiler.Windows.Browser.slnx -c Debug-VM
-```
+These two configurations build the browser on **Broiler.VM** instead of Broiler.JS. Every script of a
+page runs there, and there is no Broiler.JS in the build. Everything else - the DOM, layout, graphics,
+the shell - is the same code. A publish of `Release-VM` is one executable, compiled by .NET **Native
+AOT**.
 
 ```bash
 dotnet run --project src/Broiler.Browser.Windows/Broiler.Browser.Windows.csproj -c Release-VM
+```
+
+```bash
+dotnet publish src/Broiler.Browser.Windows/Broiler.Browser.Windows.csproj -c Release-VM -r win-x64
 ```
 
 A configuration is not the only door. `-p:BroilerJavaScriptEngine=Vm` makes any configuration
@@ -18,359 +20,122 @@ build the VM engine, which is what a bisect or a one-off comparison wants:
 dotnet build Broiler.Linux.Browser.slnx -c Release -p:BroilerJavaScriptEngine=Vm
 ```
 
-## What actually changes, and what does not
+Both engines are in preview, and the released builds are on Broiler.JS.
 
-**One construction site.** `BrowserApp.NewScriptEngine()` returns
-`new VmScriptEngine(new ScriptEngine())` under these configurations and `new ScriptEngine()`
-under every other. That is the whole of the run-time difference. The command line
-([command-line.md](command-line.md)) builds its engine there too, so a capture runs on the engine the
-window would.
+## How a page runs
 
-**`VmScriptEngine` runs the script-only paths on the VM and delegates the document-bearing ones.**
+**One construction site.** `BrowserApp.NewScriptEngine()` returns `new VmScriptEngine(bridges)` under these
+configurations and `new ScriptEngine(bridges)` under every other, and `Broiler.Browser.Core.csproj`
+references the package of the same engine. Each package brings its own engine and nothing of the other;
+`ScriptEngineClosureTests` holds both halves. The command line ([command-line.md](command-line.md)) builds
+its engine in the same place, so a capture runs on the engine the window has.
 
-| `IScriptEngine` member | Under `-VM` |
+| Package | What it does with a script |
 |---|---|
-| `Execute(scripts)` | Broiler.VM: compile → verify → instantiate → invoke → drain |
-| `ExecuteDetailed(scripts)` | Broiler.VM, with per-script errors |
-| `ExecuteDetailed(scripts, moduleRoots, documentUrl)` | Broiler.VM — this engine's own overload, adding dynamic `import()` over the document's declared modules |
-| `Execute(scripts, html[, url][, deferred][, moduleRoots])` | Broiler.JS |
-| `ExecuteInteractive(...)` | Broiler.JS |
-| `MicroTasks` | Broiler.JS's queue (there is only one) |
+| `Broiler.HtmlBridge.Scripting.Vm` | `VmScriptEngine` runs a page: its scripts and modules in order, its events, timers and frames. That part is shared with Broiler.JS. |
+| `Broiler.JSeal.Vm` | Gives the page its realm, and the DOM its objects in there. |
+| `Broiler.VM.Profile.JavaScript.Compiler` | Compiles the source to bytecode. |
+| `Broiler.VM.Profile.JavaScript` | Verifies the bytecode, and has the objects and functions of the language. |
+| `Broiler.VM.Emitter.X86`, `Broiler.VM.Profile.MachineCode` | Write machine code for the processor from the verified bytecode, and run it. |
 
-**Broiler.JS is still in the graph, and cannot not be.** This is the part most likely to be
-misread, so it is stated plainly: `Debug-VM` *adds* the Broiler.VM JavaScript profile and
-*selects* it for script execution. It removes nothing.
+The machine code is written in the process, for x86-64 or ARM64, to memory that becomes executable only once
+it can no longer be written. A process that the system does not let do that interprets the bytecode instead: the
+page does the same, and takes longer. Nothing of it is read from a file or kept in one.
 
-### No page load runs on the VM yet, and that is worth saying first
+Scripts can use `eval`, `new Function` and `import()`. Under a content security policy without `'unsafe-eval'`
+a page gets a realm that cannot compile text, as on Broiler.JS.
 
-`RenderingPipeline` — the only type in the repository written against `IScriptEngine` — calls
-**exactly one** engine method, `ExecuteInteractive`
-([RenderingPipeline.cs:63](../src/Broiler.App/Rendering/RenderingPipeline.cs)), and everything
-after it goes through the concrete `InteractiveSession`. `ExecuteInteractive` is a delegated
-member.
+### What is different on Broiler.VM
 
-So loading a page in a `-VM` build runs **no JavaScript on the VM**. What reaches the VM today is
-`Execute(scripts)` and `ExecuteDetailed(scripts)` — the document-free entry points — whose only
-callers in this checkout are tests. A reader who took "the browser now runs on Broiler.VM" from
-the configuration name and stopped there would be wrong about every page they loaded, which is
-why this sits above the table rather than below it.
+For pages:
 
-What the configuration is genuinely good for at this snapshot: it proves the profile composes
-into a real application graph and survives a head build on three platforms; and it gives
-`VmScriptEngineTests` — compiled only under `-VM` — a place to run actual JavaScript on the
-profile inside this repository's own suite. The step from there to a page is item 1 below.
+- **Local time is UTC and the default language is US English**, whatever the computer is set to. A page that shows the time
+  of day shows it in UTC. The engine takes neither from its host yet. Broiler.JS uses those of the computer.
+- **`Intl` knows English and German.** Every other language is formatted as US English. Regions are not told apart:
+  `en-GB` is formatted as `en-US`, and `de-CH` as `de-DE`.
+- **`Date.parse` and `new Date(text)` take fewer forms.** They read `2020-01-02`, `2020-01-02T10:20:30`, `Jan 2, 2020`
+  and what a `Date` writes itself. `2020/01/02`, `01/02/2020` and `2020-01-02 10:20:30` give an invalid date, where
+  Broiler.JS and other browsers read them.
+- **`RegExp.$1` and the others of its kind are missing.**
+- **A script that does not end is ended.** One task may run ten billion instructions. A tight loop spends them in six
+  seconds or more, and one that mostly calls functions of the engine's own can take many minutes. Then the page's scripts
+  stop for good, the page stays as it is, and the status line and a report say so. On Broiler.JS such a script goes on.
 
-### Why the document paths cannot run on the VM yet
+For whoever reads a report of the command line:
 
-This section listed three obstacles. **The first one is closed, and it was the one the other two
-were said to depend on** — so what remains is stated here in the order it now blocks.
+- **Unhandled promise rejections are not known.** The engine does not tell its host of any. A report says that, and not that
+  there are none.
+- **Most exceptions that a page throws and catches itself are missing** from `exceptions.log`, as they are no .NET
+  exceptions here. Those of the engine and of the DOM are there, caught or not.
+- **Errors are worded differently.** A message begins with the error's name, `ReferenceError: x is not defined`, which
+  Broiler.JS leaves out. Of a classic script with a syntax error it says where that is and not what, `is not a program this
+  profile admits (line 2, column 9)`; of a module it says both. An error that the DOM raised and nothing caught is only `an
+  exception the host raised`, and `exceptions.log` has its text.
 
-1. ~~**The host boundary is bytes.**~~ **Closed.** The argument was that a host capability of the
-   JavaScript profile is `VmHostBytesCapabilityHandler` — a `VmBytes` in, a `VmOpaqueRef` out —
-   that a DOM is not a byte string, and that therefore no surface on the profile could carry a live
-   object graph. Every clause is true and the conclusion does not follow: a host object never
-   travels through the capability channel. The profile publishes an in-realm host surface, and
-   `Broiler.HtmlBridge/src/Broiler.HtmlBridge.Jseal.Vm` is a JSEAL provider over it that declares
-   `JsCapabilities.Document` and passes the conformance suite in full. See
-   [`docs/jseal.md`](jseal.md), which records this mistake and the two others of the same shape.
-2. **The DOM bridge is written against Broiler.JS.** `Broiler.HtmlBridge.Dom` defines the
-   document's JavaScript objects as `Broiler.JavaScript` types whose accessors are CLR delegates
-   over live nodes — **891 references across 250 files** on the day the migration started.
-   [JSEAL](jseal.md) is the engine-neutral seam it is migrating onto, and
-   `eng/jseal-budget.json` carries the current number and may only let it fall.
+## Native AOT
 
-   **With (1) closed, this is now the obstacle rather than a consequence of one.** The bridge's
-   remaining engine references are structural rather than unmigrated, and the load-bearing one is
-   `IDomBridgeRuntime.Attach`, which takes a `JSContext`: a bridge can only adopt a realm of the
-   engine that minted that object, so a page load reaches Broiler.JS however capable a second
-   provider is.
-3. **`InteractiveSession` no longer names the engine, and that closes only half of this.** Its
-   internal constructor takes an `IDisposable` engine lifetime rather than a `JSContext`. What is
-   left is the fourth obstacle below: `Broiler.HtmlBridge.Scripting.Vm` is not among that
-   assembly's `InternalsVisibleTo` friends, so it still could not build one even if (2) were solved.
+[`eng/Broiler.NativeAot.props`](../eng/Broiler.NativeAot.props) makes a publish of `Release-VM` Native AOT, for
+the three desktop programs: `Broiler.Browser.Windows`, `Broiler.Browser.Linux` and `Broiler.Browser.Cli`. The
+result is one executable that starts without .NET and compiles nothing of its own when it runs. It still runs a
+page's scripts as machine code, because Broiler.VM writes that itself.
 
-**Closing (2) is now the prerequisite, and its first step is an `Attach` that takes an `IJsRealm`.**
-Until then, a `-VM` build renders pages through Broiler.JS and runs document-free script — the
-WPT-style batches, `ExecuteDetailed` callers, and anything a future headless script path asks for —
-on the VM. Stated plainly, because a closed obstacle invites the other reading: **no page script has
-ever run on the VM in this repository**, and `RenderingPipeline` — the only consumer of
-`IScriptEngine` here — calls `ExecuteInteractive`, which is a forwarded member.
+With Broiler.JS this is not possible. That engine builds its objects by reflecting over members which the compiler
+takes away; an application that has it in its closure compiles, with warnings, and ends before `Main`.
 
-A fourth obstacle is smaller but blocks the same door from the other side: `InteractiveSession`'s
-only constructor is `internal` to `Broiler.HtmlBridge.Scripting`, and
-`Broiler.HtmlBridge.Scripting.Vm` is not one of its `InternalsVisibleTo` friends. That costs
-nothing today — `VmScriptEngine` returns whatever the document engine hands back rather than
-minting a session — but any future VM-hosted interactive path has to move into that assembly or be
-granted internals by it.
+The Linux head, measured on 2027-01-01 on four x86-64 cores (`--offscreen`, from start to end, best of three):
 
-### Guest-initiated loads, and CSP as the shape of the runtime
-
-`eval`, `new Function` and dynamic `import()` all ask the running program for **more executable
-bytes**. The profile cannot produce them: it has no compiler, deliberately — one that could turn a
-string into bytecode would carry a compiler in every image whether the composition wanted one or
-not. So the only way to answer is a registered **artifact provider**, and `VmSourceProvider` is
-this engine's.
-
-That makes the content policy structural rather than a check:
-
-| Page's CSP | Runtime built for it | `eval` / `import()` |
+| | Released form (Broiler.JS, ReadyToRun) | `Release-VM`, Native AOT |
 |---|---|---|
-| none stated | provider registered | answered |
-| permits evaluation (`unsafe-eval`) | provider registered | answered |
-| forbids evaluation | **no provider registered** | refused by the core, deterministically |
+| A page with a module, a timer, `Intl` and ten million rounds of a loop | 3.5 s, 420 MB | 0.64 s, 190 MB |
+| A page whose script sorts and adds 1,500 list items | 5.0 s, 438 MB | 1.8 s, 339 MB |
+| Executable | 154 MB | 35 MB |
 
-A page without `unsafe-eval` and one with it get two differently *shaped* runtimes, and the refusal
-is a contract outcome the page may catch rather than an engine consulting a policy object
-mid-execution. This is what Broiler.VM's embedding contract means by "a content policy forbidding
-dynamic evaluation is expressed by registering no artifact-provider capability".
+What to know about it:
 
-**Module resolution is the host's job and `VmModuleMap` is where the browser does it.** A dynamic
-`import()` arrives as a referrer and a specifier; the map resolves it through the *same*
-`UrlResolver` that `ScriptExtractionService` used to form the module keys, and answers only for
-modules the document actually declared — a browser fetches nothing on the guest's behalf at this
-point. The resolve capability confirms the resolution an artifact claims, so a graph bundled under
-some other host's rules is refused rather than run.
+- **It needs a C++ linker**, which .NET does not bring: the *Desktop development with C++* workload of Visual
+  Studio on Windows, `clang` on Linux. It cannot compile for Windows on Linux or the other way round.
+  `-p:PublishAot=false` publishes without it.
+- **Without `-r` it is for the processor of the machine**, as any publish of this kind. `-r win-x64` and
+  `-r linux-x64` name the two that CI checks.
+- **Visual Studio has a publish profile for it**, *NativeAot*, on the Windows head. Select `Release-VM` in the toolbar
+  before publishing with it, so that the packages of that configuration are there.
+- **A warning of the compiler is an error.** One says that something may be missing when the program runs. There is
+  none today. A warning that a package has suppressed does not show, which is one reason why CI runs the programs.
+- **The first build of `Release-VM` downloads about 80 MB more** than one of `Release`, published or not: the compiler and
+  the runtime that Native AOT links.
+- **A `Release-VM` build that is not published runs on the JIT, with the settings of the compiled program**: no code
+  made by reflection, no reflection for JSON, no event source. So what fails in the program also fails when the build runs.
+  Broiler.HTML.Image shows why that matters: it finds what it draws with by loading an assembly, unless it is told, so
+  each `Main` tells it. To trace or profile a build, add `-p:PublishAot=false`.
+- **JSON is written from types known to the compiler** (`AnalysisJsonTypes`, `BundleJsonTypes`), or from `JsonObject`.
+  A new type needs its line there. Without one, writing it fails in every configuration, and not only in this one.
+- **Diagnostic tools of .NET cannot look into it**, and so `--sample-stacks` does not either.
+- **Android is not part of it.** That head is compiled by Mono, in any configuration.
 
-Verified end to end by `VmScriptEngineTests`, which asserts on values the guest printed rather than
-on the absence of a throw: `eval('21 * 2')` prints `eval=42`, `new Function('return 7;')()` prints
-`function=7`, and `import('./main.mjs')` of a declared module prints its export. Under a policy
-that forbids evaluation the same scripts take the rejection branch.
+CI publishes both heads and the command line this way, on Windows and on Linux. It shows a page in each browser and
+waits for what its scripts report (`scripts/check-published-browser.ps1`), and has the published command line capture,
+evaluate and analyze pages (`CommandLineProcessTests`).
 
-#### Strict mode reaches the document's scripts and not `eval`
+## The code cache, and the Cache button
 
-`StrictModeEnabled` makes the document's own scripts strict — on the VM engine as the compiler's
-`ForceStrict`, on Broiler.JS by prepending the directive — and neither engine applies it to what
-`eval` compiles. Reading the two side by side makes that look like a VM-engine oversight; it is not.
-Measured, with an assignment to an undeclared name as the probe:
+**No page goes through a code cache, and nothing of a page's scripts is written to disk.** The bridge's own script
+files are compiled once per process, in memory.
 
-| | `eval`'d source | document script |
-|---|---|---|
-| VM engine, flag set | sloppy | strict |
-| Broiler.JS, flag set | sloppy | strict |
+The engine's package does have a cache, `VmCompilationCache`, with a second tier on disk, `VmArtifactStore`. They serve
+scripts that run without a document (`Execute(scripts)` and `ExecuteDetailed(scripts)`), which here is the one of
+`--test-engines`. The tier on disk is off unless a host turns it on, and this repository does not.
 
-The agreement is the point, and it is also what the specification says: an indirect `eval` evaluates
-a new script whose strictness comes from its own source, so a host forcing it strict would make one
-page behave differently here than anywhere else. `StrictModeReachesDocumentScriptsAndNotEval` pins
-both engines against each other, so a change that "fixes" one has to fix both or neither.
+**Why it is off: the contents, not the filename.** An artifact holds the program's string literals and
+interned names as length-prefixed text, so `strings` over the directory recovers a page's URLs, endpoints,
+identifiers and messages **directly**. Measured, not assumed: a script naming
+`https://intranet.example.test/api/patient-records` and `user-4417` yields both, verbatim, from the stored
+file. This browser keeps history, cookies and storage in memory and has no private-browsing mode, so the directory
+would be **the first record of browsing that outlives the process**.
 
-#### One sharp limit on what "`eval` works" means
-
-**A *direct* `eval` inside a function is refused, and registering the provider does not change
-that.** The refusal comes from the profile, before anything is asked of the host:
-
-> `EvalError: a direct eval inside a function is not admitted: this profile resolves every name at
-> lowering, so evaluated source cannot see the calling frame's bindings. An indirect eval —
-> (0, eval)(source) — evaluates in the global scope and is admitted`
-
-So the shapes that work are direct `eval` at global scope, indirect `(0, eval)(source)` anywhere,
-and `new Function`. Direct `eval` inside a function — common enough in real page script — is not
-one of them, and no composition choice can make it one: it follows from the profile resolving names
-at lowering rather than at run time. Both halves are pinned by tests so the boundary is not
-rediscovered.
-
-The instruction allowance is the profile's own declared default. The VM charges fuel per
-instruction rather than per second, so a script that never terminates ends after a bounded number
-of instructions, at the same instruction on a fast machine and a slow one.
-
-### The code cache
-
-`VmCompilationCache` compiles a document once and reuses the artifact. It is bounded on entries and
-total bytes, because a page chooses what goes into it, and the least recently used entry goes first.
-
-**It caches bytes and re-verifies on every load, which is what the contract says to do.** ADR 0010's
-consequences put it directly — release 1 gives a browser no code cache, the persisted envelope is
-approved as contract and not as a release feature with no envelope member exposed, and:
-
-> a host that needs it caches source-to-artifact bytes itself and re-verifies on every load, which
-> is the contract's intended behaviour rather than a workaround
-
-So **every use is still verified**, under its own allowance, and what is saved is the lowering.
-
-#### The on-disk tier, which is off unless asked for
-
-`VmArtifactStore` gives the cache a second tier: memory first, disk second, the compiler last, with
-a disk hit promoted into memory. It buys exactly one thing over the in-memory tier — **surviving a
-restart** — and it is `null` by default, so out of the box nothing is written anywhere.
-
-One file per entry under `LocalApplicationData/Broiler/vm-code-cache`, named by the key's hex.
-*Local* rather than the roaming folder `FavoritesManager` uses: favourites are the user's and should
-follow them to another machine, while an artifact is derived, disposable, and keyed partly by the
-identity of the compiler that produced it. Written to a temporary name and moved into place, so a
-reader never sees a half-written file. Bounded on total bytes, oldest written evicted first — which
-is also what collects the garbage a Broiler.VM bump leaves behind, since a new compiler MVID makes
-every existing key unreachable.
-
-**Every failure is a miss.** Missing, short, wrong magic, wrong embedded key, locked, unreadable
-directory — all mean "compile it". Tests cover truncation, garbage, and an unusable directory.
-
-**What verification does and does not protect**, since *"every load is verified"* reads like a
-stronger guarantee than it is. ADR 0010 puts it in these words:
-
-> The checksum is not authenticity. It detects accidental corruption only. The core performs no
-> signature check and makes no trust decision about provenance.
-
-The verifier answers "are these bytes a sound artifact", never "are these the bytes that document
-compiles to" — the envelope carries the host's source identity as a field the core *"records and
-echoes … and compares … never"*. So it stops **corruption** and not **substitution**.
-
-The key in the header is a **consistency** check, not an integrity one: it compares the file's digest
-against the key the caller already asked for, so a writer who controls the file controls both halves.
-It catches torn writes, truncation, a copied directory, a partial rename, a case-folding filesystem
-and a future layout change — worth having, not a defence.
-
-That is accepted rather than solved. ADR 0010 also says a host accepting artifacts from *outside*
-its trust boundary binds a hash or signature first; this directory is inside it, writable only by
-this user, and a writer who can reach it could already replace the browser's assemblies — the
-repository ships a bare publish folder and asks for no elevation. Trading that for JavaScript inside
-the VM, whose entire host surface here is `print` plus the policy-gated provider and resolver, is a
-downgrade for an attacker.
-
-**Why off by default — the contents, not the filename.** The artifact holds the program's string
-literals and interned names as length-prefixed text, so `strings` over this directory recovers a
-page's URLs, endpoints, identifiers and messages **directly**. Measured, not assumed: a script
-naming `https://intranet.example.test/api/patient-records` and `user-4417` yields both, verbatim,
-from the stored file.
-
-This browser keeps history, cookies and storage in memory and has no private-browsing mode, so
-enabling this would make the directory **the first record of browsing that outlives the process**.
-The comparison with the favourites file does *not* carry: favourites are data the user typed, can
-see, and can remove.
-
-**The honest gate is "can the user clear it", not "was there an opt-in"** — and that gate is now
-met. Under `Debug-VM`/`Release-VM` the toolbar carries a **Cache** button that asks before deleting
-and then removes the directory, whether or not the store was ever switched on: the files most worth
-deleting are the ones a run left behind while it *was*. It is `null` under the other configurations,
-where there is no such cache to clear, so the layout carries an optional control rather than a
-conditionally compiled one.
-
-**It still defaults off, and the reason has changed.** It was "there is no way to undo this"; that
-is fixed. What remains is that turning it on would buy nothing today — the VM engine's script-only
-paths have no production caller, so no page load reaches this cache — while the cost, a readable
-record of browsing on disk, would land later and be noticed by nobody who chose it. **The thing that
-should flip this default is the VM engine actually serving page loads**, not the button existing.
-
-Enabling it is one line:
-
-```csharp
-VmCompilationCache.Shared.Store = new VmArtifactStore(VmArtifactStore.DefaultDirectory, 64 * 1024 * 1024);
-```
-
-Not done, and worth knowing: nothing clears the cache on exit, and there is no private-browsing mode
-to tie it to. Chrome layout has no test coverage in this repository, so the optional-button
-arithmetic is covered by both configurations compiling and by review, not by a test.
-
-#### What actually hits
-
-The key is a digest over the **whole ordered unit list** plus the compilation inputs, so:
-
-- **A shared library is not separately keyed.** It is one unit inside a whole-document digest. That
-  is what the engine's design forces rather than a defect in the key: a document's scripts compile
-  into **one** artifact so they share one realm, and splitting them per script to make a library
-  separately cacheable would change what the page runs.
-- **Through `Execute(scripts)` there is no document URL, so two documents with byte-identical
-  script lists share an entry** — correctly, because they compile to the same program byte for
-  byte. Sharing here is the point, not a collision.
-- **Through the module-capable overload the document URL is part of the identity**, because it is
-  what a relative specifier resolves against, so the same text under two documents is two programs.
-
-Both halves are pinned by tests, because this description was wrong twice before it was right.
-
-The cache is shared across engines rather than held per engine because a new engine is built per
-navigation; a per-engine cache would never hit at all.
-
-**In this repository the callers are the tests.** `RenderingPipeline` only calls
-`ExecuteInteractive`, which is forwarded — so the cache serves the document-free entry points, whose
-real consumers (`Broiler.Wpt`, `Broiler.DevConsole`) are still in the Broiler repository. The command
-line came here on 2026-09-24, and it runs pages through `RenderingPipeline` like the window; only its
-`--test-engines` smoke test, one script through `ExecuteDetailed`, takes a document-free path. The
-cache is built and proven here; it is not on a path this repository's own browser takes yet, for the
-same reason nothing else on the VM is.
-
-The key covers everything that reaches the compiler. Two components are worth naming because
-neither is obvious:
-
-- **The compiler's own identity**, as the MVID of the assembly `JsCompiler` lives in. The profile
-  publishes a format version but no compiler version, and the format version is the wrong question:
-  a Broiler.VM bump that changes how the lowering emits, without changing the format it emits into,
-  must miss. An MVID changes exactly when that assembly's bytes change.
-- **The referrer** — the document's URL — because it is what a relative specifier resolves against,
-  so one text under two documents is two programs.
-
-Every field is length-prefixed into a SHA-256 digest, so `a` + `bc` and `ab` + `c` cannot collide.
-
-**The tests count compilations; they do not time anything.** "The second run of this document
-compiled nothing" is a fact a machine either reproduces or does not. `Caching` covers the hit, the
-miss, strict mode and the document URL as key components, that a cached document still produces its
-value, that a refusal is not stored, and that eviction takes the least recently used entry.
-
-Measured once, by hand, on one machine — 16.7 KB of script across three units, twenty iterations,
-`Release-VM`:
-
-| | per execution |
-|---|---|
-| cold (compile, verify, instantiate, run) | 41.6 ms |
-| warm (verify, instantiate, run) | 2.8 ms |
-
-So compilation was about 93% of the work and verification plus execution the rest. That is one
-figure from one machine on one shape of input, recorded because a cache with no measurement is a
-claim rather than a result — not a benchmark, and not a promise about any other page.
-
-#### Guest-supplied source has its own cache, per engine
-
-`eval`, `new Function` and dynamic `import()` are compiled through a **second** cache, owned by the
-`VmScriptEngine` instance rather than shared across the process.
-
-**Separating it is a policy choice, not a correctness fix**, and that is worth saying first because
-the reasons below would otherwise read as safety. Sharing would be *sound*: the provider is a pure
-function of the payload and its constants, nothing in a `VmArtifactRequest` reaches the compiled
-bytes, and the contract explicitly endorses a host caching a provider's answers — ADR 0008: *"The
-compile cost is still paid once: the code cache is the host-keyed persisted envelope … and only
-verification repeats."* The rule that restricts reuse is about *handles*, and this caches bytes
-re-verified into a fresh handle every time.
-
-**The reason that decides it is eviction.** The shared cache holds 64 entries, and a document's
-entry is stamped once before its scripts run and then ages like any other. So:
-
-```js
-for (var i = 0; i < 64; i++) eval('var x' + i);
-```
-
-evicts every compiled document in the process. No hostility required — one loop-happy page destroys
-the other cache's whole reason for existing. Separated, a page can only evict itself. This half is
-asserted by a test.
-
-**A timing signal is the second and weaker reason.** The realm installs `Date` with a working `now`,
-so a page can time its own `eval` and, from a shared cache, learn whether another page had already
-evaluated a given string. Real rather than theoretical — but the clock is milliseconds, there is no
-`performance`, no timer and no `SharedArrayBuffer` to build a better one, and the attacker must
-guess the other page's source byte for byte. It supports the decision; it does not carry it. It is
-also not something a counter can show, so it lives in the remarks rather than in a test.
-
-**The isolation is per navigation chain, not per page.** `BrowserApp` builds one engine *before* its
-hop loop and reuses it across meta-refresh and script-initiated navigations, which can cross origins
-— so two documents in one redirect chain do share this cache. Clearing it per hop is the fix if the
-VM engine ever reaches that path.
-
-What this gives up is a repeat across navigations. What it keeps is the pattern that repeats: one
-`new Function` body called from a loop, or a template evaluated once per row. A loop of five
-identical `eval`s compiles once and hits four times, which is what the test asserts. When every
-string is distinct it never hits, and the cost of missing is one hash of the source — small beside
-compiling it, but not nothing.
-
-### What is still not there
-
-**A guest-source cache that outlives the page.** See above — the one that exists is deliberately
-per-engine, and is deliberately never persisted.
-
-**Broiler.VM's own persisted envelope.** Distinct from the on-disk store below, and not available:
-decision 4 approves it as contract and not as a release feature, and release 1 exposes no envelope
-member. What that would buy over the store is skipping *verification*, which the store does not and
-must not do.
-
-**A DOM.** Changed, and no longer the reason the document-bearing paths are forwarded. The profile
-publishes a host surface a document-shaped embedder can build in, and this repository has a JSEAL
-provider over it declaring `JsCapabilities.Document`. What forwards those paths now is
-`IDomBridgeRuntime.Attach` taking a `JSContext` — this repository's seam, not the profile's ceiling.
+**The gate for turning it on is "can the user clear it".** Under `Debug-VM`/`Release-VM` the toolbar therefore has a
+**Cache** button, which asks, and then deletes the directory (`LocalApplicationData/Broiler/vm-code-cache`) whether or
+not the store was ever switched on: the files most worth deleting are the ones a run left behind while it *was*. The
+other configurations have no such cache and no button.
 
 ## The build wiring
 
@@ -381,10 +146,12 @@ provider over it declaring `JsCapabilities.Document`. What forwards those paths 
 | `Directory.Build.targets` | Imports it again for the ones that do not — see below |
 | `eng/Broiler.ConfigurationNames.targets` | Adds `Debug-VM`/`Release-VM` to every project's `$(Configurations)`, so an IDE can map them — see below |
 | `scripts/check-configuration-names.sh` | Asserts that outcome, because no build can |
-| `src/Broiler.Browser.Core/*.csproj` | The one conditional reference — a `PackageReference` to `Broiler.HtmlBridge.Scripting.Vm` since the submodules were replaced by packages |
-| `src/Broiler.Browser.Core/BrowserApp.cs` | The one `#if BROILER_VM_JS` |
+| `eng/Broiler.NativeAot.props` | Makes a publish of `Release-VM` Native AOT, for the three desktop programs that import it |
+| `src/Broiler.Browser.Core/*.csproj` | The choice between two packages: `Broiler.HtmlBridge.Scripting.Vm` under `-VM`, `Broiler.HtmlBridge.Scripting` otherwise |
+| `src/Broiler.Browser.Core/BrowserApp.cs` | `NewScriptEngine()` and the Cache button, under `#if BROILER_VM_JS` |
+| `src/Broiler.Browser.Cli/JavaScriptEngine.cs`, `UnhandledRejections.cs`, `Analysis/ExceptionText.cs` | What the command line knows of the engine it was built with |
 | `eng/solutions.json` | `configurations` per solution, becoming the `.slnx` `<BuildType>` list |
-| `Broiler.HtmlBridge.Scripting.Vm` (package) | The engine — in the Broiler.HtmlBridge component since 2026-09-16, consumed here from nuget.org |
+| `Broiler.HtmlBridge.Scripting.Vm`, `Broiler.HtmlBridge.Scripting` (packages) | The engines — in the Broiler.HtmlBridge component since 2026-09-16, consumed here from nuget.org |
 
 ### Why the mapping is imported twice
 
@@ -431,8 +198,8 @@ component and none of Broiler.JS's — and Broiler.JS's own vendored copy of the
 four `-Linux`/`-Windows` names it was written for and not the `-VM` pair. `Release-VM` therefore
 compiled its twenty-two projects **unoptimised**, and succeeded.
 
-That mattered more here than it would anywhere else, because under `-VM` Broiler.JS is still the
-engine doing all the document work: comparing the two engines on such a build would have compared
+That mattered more here than it would anywhere else, because under `-VM` Broiler.JS was then still
+the engine doing all the document work: comparing the two engines on such a build would have compared
 an optimised VM against an unoptimised Broiler.JS.
 
 It could not be fixed from this repository — every route into a Broiler.JS project is a file
@@ -500,7 +267,8 @@ where nothing referenced them.
 The conditional reference is a `PackageReference` now, and a package is not a project a solution
 lists: the solutions hold only this repository's projects, identical under all four build types,
 and the `-VM` pair changes what NuGet restores rather than what a solution builds. A solution build
-under `Debug` or `Release` is therefore as free of Broiler.VM as a project-level one. The
+under `Debug` or `Release` is therefore as free of Broiler.VM as a project-level one, and one under
+`-VM` as free of Broiler.JS. The
 solutions still declare `Debug-VM`/`Release-VM`, because a solution can only offer a configuration
 in the Visual Studio dropdown if it declares it, and MSBuild answers `MSB4126` for one it does not.
 
@@ -571,8 +339,8 @@ Driven through `devenv.com`, that builds the dependency as `Configuration=Debug`
 `src/Broiler.Browser.Core` declares no `<Configurations>` of its own, so it is one of the projects
 that mapping would catch. `BROILER_VM_JS` comes only from `$(BroilerJavaScriptEngine)`, which is
 `Vm` only when `$(Configuration)` is literally `Debug-VM` or `Release-VM` and `BroilerJs` otherwise —
-so the constant would go undefined, the conditional `PackageReference` to
-`Broiler.HtmlBridge.Scripting.Vm` would drop out, and selecting `Debug-VM` in Visual Studio would
+so the constant would go undefined, the `PackageReference` would be the one to
+`Broiler.HtmlBridge.Scripting`, and selecting `Debug-VM` in Visual Studio would
 stop erroring and quietly build a browser with no VM in it. **Declaring the names is the fix;
 mapping them away removes the message and the feature.**
 

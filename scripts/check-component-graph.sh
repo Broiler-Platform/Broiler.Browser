@@ -52,8 +52,9 @@
 # Usage: scripts/check-component-graph.sh [solution ...]
 #        Defaults to every .slnx at the repository root.
 #        $CONFIGURATION picks the configuration (default Debug). It matters: the
-#        -VM pair adds the Broiler.HtmlBridge.Scripting.Vm package and with it the
-#        Broiler.VM packages, so Debug-VM restores a different package closure.
+#        -VM pair has the Broiler.HtmlBridge.Scripting.Vm package and with it the
+#        Broiler.VM packages in the place of Broiler.HtmlBridge.Scripting and those of
+#        Broiler.JS, so Debug-VM restores a different package closure.
 #
 # Evaluating a solution needs whatever workloads its projects require, so
 # Broiler.Android.Browser.slnx needs the android workload and is checked from the
