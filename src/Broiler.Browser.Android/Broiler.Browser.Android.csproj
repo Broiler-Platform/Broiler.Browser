@@ -60,8 +60,9 @@
     fails to load with "Object reference not set to an instance of an object" (seen on the API 36
     emulator). Rooted, it stays whole. Remove this once Broiler.JS drops the claim; the other
     trimmable-declaring Broiler assemblies (Graphics, Media, Native) are trimmed as they ask.
+    A build on Broiler.VM has no such assembly, and the trimmer fails for a root it cannot find.
   -->
-  <ItemGroup Condition="'$(PublishTrimmed)' == 'true'">
+  <ItemGroup Condition="'$(PublishTrimmed)' == 'true' And '$(BroilerJavaScriptEngine)' != 'Vm'">
     <TrimmerRootAssembly Include="Broiler.JavaScript.Expressions" RootMode="All" />
   </ItemGroup>
 

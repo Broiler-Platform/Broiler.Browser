@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Nodes;
 using Broiler.App.Rendering;
 using Broiler.Browser;
 using Broiler.HTML.Image;
@@ -303,28 +304,21 @@ public class CaptureService
             await File.WriteAllTextAsync(htmlPath, serialized);
         }
 
-        var report = new
+        await File.WriteAllTextAsync(options.OutputPath, IndentedJson.Text(new JsonObject
         {
-            url = options.Url,
-            startedAt = startedAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
-            durationMs = (long)stopwatch.Elapsed.TotalMilliseconds,
-            documentBytes = Encoding.UTF8.GetByteCount(page.Content.Html),
-            evaluations = evaluations.Select(e => new
+            ["url"] = options.Url,
+            ["startedAt"] = startedAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture),
+            ["durationMs"] = (long)stopwatch.Elapsed.TotalMilliseconds,
+            ["documentBytes"] = Encoding.UTF8.GetByteCount(page.Content.Html),
+            ["evaluations"] = IndentedJson.ArrayOf(evaluations.Select(static e => new JsonObject
             {
-                index = e.Index,
-                expression = e.Expression,
-                type = e.Type,
-                value = e.Value,
-                error = e.Error,
-            }).ToArray(),
-        };
-
-        await File.WriteAllTextAsync(
-            options.OutputPath,
-            System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions
-            {
-                WriteIndented = true,
-            }));
+                ["index"] = e.Index,
+                ["expression"] = e.Expression,
+                ["type"] = e.Type,
+                ["value"] = e.Value,
+                ["error"] = e.Error,
+            })),
+        }));
     }
 
     /// <summary>

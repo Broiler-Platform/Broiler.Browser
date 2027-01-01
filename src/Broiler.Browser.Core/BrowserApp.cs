@@ -349,6 +349,8 @@ internal sealed partial class BrowserApp : IDisposable
 
         if (_viewport.HasPendingWork)
             _setAnimationActive(true);
+        else if (_viewport.ScriptsStopped)
+            SetStatus(FinishedStatus);
     }
 
     public void Invalidate() => _host.RequestInvalidate();
@@ -416,10 +418,16 @@ internal sealed partial class BrowserApp : IDisposable
         if (!_viewport.HasPendingWork)
         {
             SetBusy(false);
-            SetStatus("Done");
+            SetStatus(FinishedStatus);
             _setAnimationActive(false);
         }
     }
+
+    /// <summary>
+    /// What the status line says of a page that has nothing left to do. Broiler.VM ends a script that does not come to an end,
+    /// and with it all of the page's scripts. The page stays, and answers nothing any more, which the user has to be told.
+    /// </summary>
+    private string FinishedStatus => _viewport.ScriptsStopped ? "The page's scripts were stopped: one of them did not end" : "Done";
 
     public void Dispose()
     {
@@ -896,8 +904,8 @@ internal sealed partial class BrowserApp : IDisposable
         StandardLabel message = new()
         {
             Text =
-                "Delete the compiled scripts saved on this computer? They record the text of pages " +
-                "that have been opened. Pages will load as usual afterwards.",
+                "Delete compiled scripts saved on this computer? This version saves none, but an " +
+                "earlier one may have. They record the text of pages that were opened.",
             Font = new BFontStyle("Segoe UI", 13),
             Foreground = BrowserPalette.Text,
             Trimming = UiTextTrimming.None,
@@ -1074,16 +1082,10 @@ internal sealed partial class BrowserApp : IDisposable
     /// <remarks>
     /// <para>
     /// <c>Debug-VM</c> and <c>Release-VM</c> define <c>BROILER_VM_JS</c>
-    /// (eng/Broiler.Configurations.props) and add the PackageReference that puts
-    /// <c>VmScriptEngine</c> in reach. Every other configuration compiles the second branch and
-    /// links nothing of Broiler.VM at all.
-    /// </para>
-    /// <para>
-    /// <b>The Broiler.JS engine is constructed on both paths, and under <c>-VM</c> it is handed to
-    /// the VM engine rather than replaced.</b> The VM's JavaScript profile runs the script-only
-    /// execution paths; the ones that need a live document are served by the engine that has one.
-    /// <c>VmScriptEngine</c>'s remarks say why that is a property of the VM's host boundary rather
-    /// than an unfinished port, and docs/vm-javascript-profile.md says what would have to change.
+    /// (eng/Broiler.Configurations.props) and reference the package of <c>VmScriptEngine</c>, which
+    /// runs every script of a page on Broiler.VM. Every other configuration references the one of
+    /// <c>ScriptEngine</c>, on Broiler.JS. Neither has anything of the other's engine in it, so this
+    /// has to be decided when it is compiled (docs/vm-javascript-profile.md).
     /// </para>
     /// <para>
     /// <b>The command line composes its engine here too</b> (src/Broiler.Browser.Cli), so a capture
@@ -1097,9 +1099,9 @@ internal sealed partial class BrowserApp : IDisposable
         RenderLogger.LogDebug(
             LogCategory.JavaScript,
             nameof(BrowserApp),
-            "Script runs on the Broiler.VM JavaScript profile; document-bearing execution is served by Broiler.JS.");
+            "The page's scripts run on Broiler.VM.");
 
-        return new VmScriptEngine(new ScriptEngine(bridges));
+        return new VmScriptEngine(bridges);
 #else
         return new ScriptEngine(bridges);
 #endif
@@ -1799,7 +1801,7 @@ internal sealed partial class BrowserApp : IDisposable
         else
         {
             SetBusy(false);
-            SetStatus("Done");
+            SetStatus(FinishedStatus);
         }
 
         _host.RequestInvalidate();
@@ -2615,6 +2617,9 @@ internal sealed partial class BrowserApp : IDisposable
         // the UI thread for as long as the window stayed open, which is what made google.com
         // hang while the CLI (which asks the bounded question) rendered it.
         public bool HasPendingWork => _interactiveSession?.HasWorkDueInLoadWindow == true;
+
+        /// <summary>Whether the engine has stopped the page's scripts for good, because one of them did not come to an end.</summary>
+        public bool ScriptsStopped => _interactiveSession?.ScriptsStopped == true;
 
         /// <param name="documentHtml">
         /// The document <paramref name="container"/> was parsed from, as <paramref name="interactiveSession"/>

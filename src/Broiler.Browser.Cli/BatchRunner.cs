@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 namespace Broiler.Cli;
@@ -310,6 +311,7 @@ internal static class BatchRunner
     /// through <c>dotnet &lt;assembly&gt;</c>, since <c>Environment.ProcessPath</c> is then the
     /// shared host rather than the app.
     /// </summary>
+    [UnconditionalSuppressMessage("SingleFile", "IL3000", Justification = "It is asked only where dotnet runs the program, which is from its assembly file.")]
     internal static ProcessStartInfo CreateCurrentProgramStartInfo(IEnumerable<string> arguments)
     {
         var processPath = Environment.ProcessPath;

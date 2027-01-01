@@ -16,9 +16,12 @@
     <RuntimeIdentifier Condition="'$(Configuration)' == 'Debug-Linux' Or '$(Configuration)' == 'Release-Linux'">linux-x64</RuntimeIdentifier>
   </PropertyGroup>
 
-  <!-- ReadyToRun for a release publish, tiered compilation with dynamic PGO: see the Windows head. -->
+  <!-- Native AOT for a release publish on Broiler.VM. -->
+  <Import Project="..\..\eng\Broiler.NativeAot.props" />
+
+  <!-- ReadyToRun for any other release publish, tiered compilation with dynamic PGO: see the Windows head. -->
   <PropertyGroup>
-    <PublishReadyToRun Condition="('$(Configuration)' == 'Release' Or '$(BroilerBaseConfiguration)' == 'Release') And '$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
+    <PublishReadyToRun Condition="('$(Configuration)' == 'Release' Or '$(BroilerBaseConfiguration)' == 'Release') And '$(RuntimeIdentifier)' != '' And '$(PublishAot)' != 'true'">true</PublishReadyToRun>
     <TieredCompilation>true</TieredCompilation>
     <TieredPGO>true</TieredPGO>
   </PropertyGroup>

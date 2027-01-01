@@ -59,9 +59,8 @@ public sealed class EngineTestService
     }
 
     /// <summary>
-    /// Tests the JavaScript engine the browser composes for this build — Broiler.JS, or the Broiler.VM
-    /// JavaScript profile under <c>Debug-VM</c>/<c>Release-VM</c> — by running a script that throws
-    /// unless its arithmetic comes out right.
+    /// Tests the JavaScript engine the browser composes for this build (<see cref="JavaScriptEngine"/>)
+    /// by running a script that throws unless its arithmetic comes out right.
     /// </summary>
     /// <remarks>
     /// The Broiler repository's command line evaluated <c>1 + 2</c> on a Broiler.JS context it built
@@ -71,7 +70,7 @@ public sealed class EngineTestService
     public EngineTestResult TestJavaScript()
     {
         IScriptEngine engine = BrowserApp.NewScriptEngine(new DomBridgeFactory());
-        string name = EngineName(engine);
+        const string name = JavaScriptEngine.Name;
         try
         {
             var result = engine.ExecuteDetailed(
@@ -87,8 +86,4 @@ public sealed class EngineTestService
             return new EngineTestResult { EngineName = name, Passed = false, Error = ex.Message };
         }
     }
-
-    /// <summary>The engine's name as a reader knows it, not the type that hosts it.</summary>
-    internal static string EngineName(IScriptEngine engine) =>
-        engine.GetType().Name == "VmScriptEngine" ? "Broiler.VM" : "Broiler.JS";
 }

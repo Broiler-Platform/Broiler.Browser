@@ -51,6 +51,12 @@ internal sealed class ScriptedPage : IDisposable
     /// </summary>
     public bool AsyncDrainLimitExhausted => _session?.AsyncDrainLimitExhausted ?? false;
 
+    /// <summary>
+    /// Whether the engine has stopped the page's scripts for good, because one of them did not come to an end. Broiler.VM does
+    /// that, and Broiler.JS does not.
+    /// </summary>
+    public bool ScriptsStopped => _session?.ScriptsStopped ?? false;
+
     /// <summary>Whether the page ran any script at all. A page with none has no session and no realm.</summary>
     public bool RanScripts => _session is not null;
 
@@ -113,7 +119,7 @@ internal sealed class ScriptedPage : IDisposable
             }
             catch (Exception ex)
             {
-                evaluation = new PageEvaluation(index, expression, Type: null, Value: null, Error: ex.Message);
+                evaluation = new PageEvaluation(index, expression, Type: null, Value: null, Error: ex.Message + Analysis.ExceptionText.Place(ex));
                 RenderLogger.LogError(LogCategory.JavaScript, "CaptureService.EvaluatePage", $"Evaluation {index} failed: {ex.Message}", ex);
             }
 

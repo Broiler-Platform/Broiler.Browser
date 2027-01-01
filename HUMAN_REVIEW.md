@@ -14,11 +14,12 @@ before relying on any component.
 One submodule listed below, `Broiler.VM`, is a **conditional** dependency of the browser,
 and this paragraph used to say it was no dependency at all. That is no longer true and the
 correction matters to review scope rather than to bookkeeping:
-`Broiler.HtmlBridge/src/Broiler.HtmlBridge.Scripting.Vm` and
-`Broiler.HtmlBridge/src/Broiler.HtmlBridge.Jseal.Vm` both reference five of its projects, and
-`src/Broiler.Browser.Core` reaches the first of those under the `Debug-VM` and `Release-VM`
-configurations - which CI builds and tests, so the code runs. Under every other configuration
-it is absent from the graph, which is the sense in which the old sentence was reaching.
+the packages `Broiler.HtmlBridge.Scripting.Vm` and `Broiler.JSeal.Vm` both reference it, and
+`src/Broiler.Browser.Core` references the first of those under the `Debug-VM` and `Release-VM`
+configurations - which CI builds and tests, so the code runs. Since January 2027 it runs every
+script of a page there, as machine code that it writes itself, and `Broiler.JS` is absent from
+those builds. Under every other configuration it is `Broiler.VM` that is absent from the graph,
+which is the sense in which the old sentence was reaching.
 
 So the row below is PENDING for two reasons rather than one. It has changed materially since
 the last bump - it now carries an implementation of its core contract rather than project
@@ -92,8 +93,8 @@ defects or vulnerabilities.
 
 Three components in the browser's dependency closure — `Broiler.JS`, `Broiler.UI` and
 `Broiler.HtmlBridge` — are still `PENDING`, and two more — `Broiler.Input` and
-`Broiler.Media` — carry no review record at all. `Broiler.JS` executes untrusted page script and is **not a security
-sandbox**; the embedding application must restrict CLR and host capabilities before
+`Broiler.Media` — carry no review record at all. `Broiler.JS` (`Broiler.VM` under `Debug-VM`/`Release-VM`, `PENDING`
+as well) executes untrusted page script and is **not a security sandbox**; the embedding application must restrict CLR and host capabilities before
 running untrusted content.
 
 HTML, CSS, JavaScript, font, image and Unicode-data inputs all cross complex parser or

@@ -1,10 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
-using System.Text.Json;
 
 namespace Broiler.Cli.Analysis;
 
@@ -40,6 +38,30 @@ internal sealed record RecentException(long Sequence, string Type, string Messag
     /// <summary>How long ago it was recorded.</summary>
     public TimeSpan Age => Stopwatch.GetElapsedTime(Timestamp);
 }
+
+/// <summary>What <c>exceptions.json</c> has: every exception of a run, by what was thrown where.</summary>
+internal sealed record ExceptionFile(
+    string GeneratedAt,
+    long Total,
+    long Rethrows,
+    long WithoutStackRoom,
+    int StacksPerSignature,
+    IReadOnlyDictionary<string, int> ByKind,
+    IReadOnlyDictionary<string, int> ByComponent,
+    IReadOnlyList<ExceptionFileEntry> Signatures);
+
+/// <summary>An <see cref="ExceptionSignature"/> as <c>exceptions.json</c> has it.</summary>
+internal sealed record ExceptionFileEntry(
+    string Kind,
+    string Type,
+    string Site,
+    string Component,
+    int Count,
+    string FirstSeen,
+    string LastSeen,
+    IReadOnlyList<string> Phases,
+    string Message,
+    string? Stack);
 
 /// <summary>
 /// Every exception of one kind, type and throw site: how often it happened, when, in which phases,
@@ -234,7 +256,7 @@ internal sealed class ExceptionRecorder : IDisposable
             return;
         }
 
-        Record(e.Exception, "first-chance");
+        Record(e.Exception, FirstChance);
     }
 
     private void OnUnhandled(object sender, UnhandledExceptionEventArgs e)
@@ -245,6 +267,8 @@ internal sealed class ExceptionRecorder : IDisposable
 
     private void OnUnobservedTask(object? sender, UnobservedTaskExceptionEventArgs e) =>
         Record(e.Exception, "unobserved-task");
+
+    private const string FirstChance = "first-chance";
 
     private void Record(Exception exception, string kind)
     {
@@ -275,8 +299,9 @@ internal sealed class ExceptionRecorder : IDisposable
     private void RecordCore(Exception exception, string kind)
     {
         var type = exception.GetType().FullName ?? exception.GetType().Name;
-        var site = ThrowSite(exception);
-        var component = ComponentOf(exception);
+        var thrower = ThrowingMethod(exception, kind);
+        var site = ThrowSite(thrower);
+        var component = ComponentOf(exception, thrower);
         var phase = SafePhase();
         var message = ExceptionText.SafeMessage(exception);
         var now = DateTime.UtcNow;
@@ -425,8 +450,7 @@ internal sealed class ExceptionRecorder : IDisposable
         var builder = new StringBuilder();
         foreach (var frame in frames)
         {
-            var method = frame.GetMethod();
-            if (method?.DeclaringType is { } declaring && IsRecorderFrame(declaring))
+            if (IsBeforeTheThrow(frame))
                 continue;
 
             builder.Append(new StackTrace(frame).ToString());
@@ -435,35 +459,37 @@ internal sealed class ExceptionRecorder : IDisposable
         return builder.ToString().TrimEnd();
     }
 
-    private static bool IsRecorderFrame(Type type)
-    {
-        for (var current = type; current is not null; current = current.DeclaringType)
-        {
-            if (current == typeof(ExceptionRecorder))
-                return true;
-        }
+    // Of the recorder or of a type nested in it, which a lambda of its is; or of Native AOT's own, which calls the recorder.
+    private static bool IsBeforeTheThrow(StackFrame frame) =>
+        DiagnosticMethodInfo.Create(frame)?.DeclaringTypeName is { } type &&
+        (type == "System.Runtime.EH" ||
+         type.StartsWith(RecorderName, StringComparison.Ordinal) &&
+         (type.Length == RecorderName.Length || type[RecorderName.Length] == '+'));
 
-        return false;
-    }
+    private static readonly string RecorderName = typeof(ExceptionRecorder).FullName!;
 
-    private static string ThrowSite(Exception exception)
+    private static string ThrowSite(DiagnosticMethodInfo? thrower) =>
+        thrower is null ? "(unknown site)"
+        : thrower.DeclaringTypeName is { Length: > 0 } declaring ? $"{declaring}.{thrower.Name}"
+        : thrower.Name;
+
+    // Not Exception.TargetSite, which is the method itself: Native AOT keeps of most methods only what they are called. Nor has
+    // an exception a trace there before somebody has been found to catch it. But at a first chance the method that throws it is
+    // on the stack. At no other time: one that never was thrown, as the sum of a task's is not, has no such method.
+    private static DiagnosticMethodInfo? ThrowingMethod(Exception exception, string kind)
     {
-        MethodBase? method;
         try
         {
-            method = exception.TargetSite;
+            var frame = new StackTrace(exception, fNeedFileInfo: false).GetFrame(0);
+            if (frame is null && kind == FirstChance)
+                frame = new StackTrace(fNeedFileInfo: false).GetFrames().FirstOrDefault(static frame => !IsBeforeTheThrow(frame));
+
+            return frame is null ? null : DiagnosticMethodInfo.Create(frame);
         }
         catch (Exception)
         {
-            method = null;
+            return null;
         }
-
-        if (method is null)
-            return "(unknown site)";
-
-        return method.DeclaringType is { } declaring
-            ? $"{declaring.FullName}.{method.Name}"
-            : method.Name;
     }
 
     /// <summary>
@@ -471,19 +497,11 @@ internal sealed class ExceptionRecorder : IDisposable
     /// part that says <c>Broiler.CSS</c> or <c>System.Net</c> — which is where a reader would go to
     /// fix it, rather than the exception type's, which is usually <c>System</c>.
     /// </summary>
-    internal static string ComponentOf(Exception exception)
+    private static string ComponentOf(Exception exception, DiagnosticMethodInfo? thrower)
     {
-        string? ns;
-        try
-        {
-            ns = exception.TargetSite?.DeclaringType?.Namespace;
-        }
-        catch (Exception)
-        {
-            ns = null;
-        }
-
-        ns ??= exception.GetType().Namespace;
+        // What comes before the type's own name, and before the one it is nested in.
+        var type = thrower?.DeclaringTypeName?.Split('+')[0];
+        var ns = type?.LastIndexOf('.') is > 0 and var end ? type[..end] : exception.GetType().Namespace;
         if (string.IsNullOrEmpty(ns))
             return "(unknown)";
 
@@ -565,36 +583,30 @@ internal sealed class ExceptionRecorder : IDisposable
             }
         }
 
-        var json = JsonSerializer.Serialize(
-            new
-            {
-                generatedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-                total,
-                rethrows = Rethrows,
-                withoutStackRoom = WithoutStackRoom,
-                stacksPerSignature = StacksPerSignature,
-                byKind = signatures
-                    .GroupBy(static s => s.Kind)
-                    .ToDictionary(static g => g.Key, static g => g.Sum(static s => s.Count)),
-                byComponent = signatures
-                    .GroupBy(static s => s.Component)
-                    .OrderByDescending(static g => g.Sum(static s => s.Count))
-                    .ToDictionary(static g => g.Key, static g => g.Sum(static s => s.Count)),
-                signatures = signatures.Select(static s => new
-                {
-                    kind = s.Kind,
-                    type = s.Type,
-                    site = s.Site,
-                    component = s.Component,
-                    count = s.Count,
-                    firstSeen = s.FirstSeen.ToString("o", CultureInfo.InvariantCulture),
-                    lastSeen = s.LastSeen.ToString("o", CultureInfo.InvariantCulture),
-                    phases = s.Phases,
-                    message = s.FirstMessage,
-                    stack = s.FirstStack,
-                }),
-            },
-            AnalysisJson.Options);
+        var json = AnalysisJson.Text(new ExceptionFile(
+            DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+            total,
+            Rethrows,
+            WithoutStackRoom,
+            StacksPerSignature,
+            signatures
+                .GroupBy(static s => s.Kind)
+                .ToDictionary(static g => g.Key, static g => g.Sum(static s => s.Count)),
+            signatures
+                .GroupBy(static s => s.Component)
+                .OrderByDescending(static g => g.Sum(static s => s.Count))
+                .ToDictionary(static g => g.Key, static g => g.Sum(static s => s.Count)),
+            [.. signatures.Select(static s => new ExceptionFileEntry(
+                s.Kind,
+                s.Type,
+                s.Site,
+                s.Component,
+                s.Count,
+                s.FirstSeen.ToString("o", CultureInfo.InvariantCulture),
+                s.LastSeen.ToString("o", CultureInfo.InvariantCulture),
+                s.Phases,
+                s.FirstMessage,
+                s.FirstStack))]));
         File.WriteAllText(_jsonPath, json);
     }
 

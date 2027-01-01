@@ -6,7 +6,7 @@ namespace Broiler.Cli.Tests;
 
 /// <summary>
 /// <c>--analyze</c> end to end, on pages written for each test: what it writes, what it finds, and
-/// that it runs a page on Broiler.JS whatever the build configuration.
+/// that it runs a page on the engine the window has.
 /// </summary>
 [Collection(CaptureCollection.Name)]
 public sealed class PageAnalysisTests : IDisposable
@@ -129,16 +129,75 @@ public sealed class PageAnalysisTests : IDisposable
         Assert.Contains("console-marker", archived, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// What a page throws and catches itself is how it quietly takes a fallback path. Broiler.VM keeps most of that to itself, and
+    /// the report says so.
+    /// </summary>
     [Fact(Timeout = 600000)]
     public async Task An_Exception_The_Page_Caught_Itself_Is_In_The_Exception_Log()
     {
         var (_, directory, report, _) = await AnalyzeAsync(WriteProblemPage());
 
         var log = await File.ReadAllTextAsync(Path.Combine(directory, "exceptions.log"));
+        var markdown = await File.ReadAllTextAsync(Path.Combine(directory, "report.md"));
+#if BROILER_VM_JS
+        Assert.DoesNotContain("caught-js-marker", log, StringComparison.Ordinal);
+        Assert.Contains("(caught ones included, but for most of those that the page itself threw and caught)", markdown, StringComparison.Ordinal);
+#else
         Assert.Contains("caught-js-marker", log, StringComparison.Ordinal);
+        Assert.Contains("(caught ones included)", markdown, StringComparison.Ordinal);
+#endif
         Assert.Contains("first-chance [scripts]", log, StringComparison.Ordinal);
         Assert.True(report.GetProperty("scripting").GetProperty("javaScriptExceptions").GetInt64() >= 1);
     }
+
+    /// <summary>
+    /// Every error of the engine or of the DOM counts once, whether the page caught it or not, and however often it is thrown
+    /// again on its way out of the script.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public async Task Each_Exception_In_JavaScript_Is_Counted_Once()
+    {
+        var url = _pages.Write("errors.html", """
+            <!DOCTYPE html><html><body><script>
+              try { null.x; } catch (e) { }
+              try { JSON.parse('{'); } catch (e) { }
+              try { document.querySelector('##'); } catch (e) { }
+              try { [1].forEach(() => { throw new Error('through a function of the engine'); }); } catch (e) { }
+              undeclared;
+            </script></body></html>
+            """);
+
+        var (_, _, report, _) = await AnalyzeAsync(url, window: false);
+
+        Assert.Equal(1, report.GetProperty("scripting").GetProperty("failures").GetInt32());
+        Assert.Equal(5, report.GetProperty("scripting").GetProperty("javaScriptExceptions").GetInt64());
+    }
+
+#if BROILER_VM_JS
+    /// <summary>Broiler.VM ends a script that does not come to an end. This takes it some seconds.</summary>
+    [Fact(Timeout = 600000)]
+    public async Task A_Page_Whose_Scripts_The_Engine_Stopped_Is_Reported_As_That()
+    {
+        var url = _pages.Write("endless.html", """
+            <!DOCTYPE html><html><body><p id="out">before</p>
+            <script>document.getElementById('out').textContent = 'started';</script>
+            <script>for (;;) { }</script>
+            <script>document.getElementById('out').textContent = 'never';</script>
+            </body></html>
+            """);
+
+        var (exitCode, directory, report, _) = await AnalyzeAsync(url, window: false);
+
+        Assert.Equal(PageAnalyzer.Completed, exitCode);
+        Assert.True(report.GetProperty("scripting").GetProperty("scriptsStopped").GetBoolean());
+        Assert.Contains(
+            report.GetProperty("findings").EnumerateArray(),
+            static f => f.GetProperty("severity").GetString() == "error" && f.GetProperty("title").GetString() == "The engine stopped the page's scripts");
+        Assert.DoesNotContain("its load event fired", await File.ReadAllTextAsync(Path.Combine(directory, "report.md")), StringComparison.Ordinal);
+        Assert.Equal("started", CaptureServiceTests.TextOf(await File.ReadAllTextAsync(Path.Combine(directory, "document-after-scripts.html")), "out"));
+    }
+#endif
 
     [Fact(Timeout = 600000)]
     public async Task The_Findings_Name_The_Problems_The_Page_Was_Written_With()
@@ -276,24 +335,35 @@ public sealed class PageAnalysisTests : IDisposable
     }
 
     [Fact(Timeout = 600000)]
-    public async Task The_Analysis_Names_Broiler_JS_As_Its_Engine()
+    public async Task The_Analysis_Names_Its_Engine()
     {
         var (_, _, report, _) = await AnalyzeAsync(WriteProblemPage());
 
-        Assert.Equal("Broiler.JS", report.GetProperty("environment").GetProperty("engine").GetString());
+        var environment = report.GetProperty("environment");
+        Assert.Equal(EngineTestServiceTests.Engine, environment.GetProperty("engine").GetString());
+        Assert.Matches(@"^\d+\.\d+\.\d+", environment.GetProperty("engineVersion").GetString());
+        Assert.Equal(EngineTestServiceTests.Engine, report.GetProperty("scripting").GetProperty("engine").GetString());
     }
 
     /// <summary>
-    /// Under <c>Debug-VM</c>/<c>Release-VM</c> the window's factory puts the VM profile in front of
-    /// Broiler.JS; the analysis's composition does not ask the factory, so its engine is Broiler.JS in
-    /// every configuration this test is built in.
+    /// A rejection that nobody handles is a failure of the page's. Broiler.VM does not say which those are, and the report
+    /// does not make that a zero.
     /// </summary>
     [Fact(Timeout = 600000)]
-    public void The_Analysis_Composes_Broiler_JS_Directly()
+    public async Task Unhandled_Rejections_Are_Counted_Or_Said_To_Be_Unknown()
     {
-        using var browser = new HeadlessBrowser(TimeSpan.FromSeconds(5), new HeadlessBrowserOptions { BroilerJsOnly = true });
+        var page = _pages.Write("rejecting.html", "<html><body><script>Promise.reject(new Error('rejected-marker'));</script></body></html>");
+        var (_, directory, report, _) = await AnalyzeAsync(page);
 
-        Assert.IsType<ScriptEngine>(browser.Engine);
+        var rejections = report.GetProperty("scripting").GetProperty("unhandledRejections");
+        var markdown = await File.ReadAllTextAsync(Path.Combine(directory, "report.md"));
+#if BROILER_VM_JS
+        Assert.Equal(JsonValueKind.Null, rejections.ValueKind);
+        Assert.Contains("not known: Broiler.VM does not report them", markdown);
+#else
+        Assert.Equal(1, rejections.GetInt32());
+        Assert.Contains("rejected-marker", markdown);
+#endif
     }
 
     [Fact(Timeout = 600000)]

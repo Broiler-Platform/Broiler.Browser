@@ -1,3 +1,4 @@
+#if !BROILER_VM_JS
 using Broiler.HtmlBridge.Logging;
 
 namespace Broiler.Cli.Tests;
@@ -17,6 +18,10 @@ namespace Broiler.Cli.Tests;
 /// The half that matters most here is <see cref="Handled_Rejections_Are_Not_Reported"/>. Reporting
 /// an unhandled rejection is easy; not reporting a handled one is the whole difficulty, because a
 /// handler is routinely attached after the promise has already settled.
+/// </para>
+/// <para>
+/// Only on Broiler.JS: Broiler.VM does not say which rejections nobody has handled, and a report says that of it
+/// (<c>PageAnalysisTests.Unhandled_Rejections_Are_Counted_Or_Said_To_Be_Unknown</c>).
 /// </para>
 /// </remarks>
 [Collection("DiagnosticSession")]
@@ -118,3 +123,5 @@ public sealed class UnhandledPromiseRejectionTests
         Assert.Contains(failures, m => m.Contains("plainStringMarker", StringComparison.Ordinal));
     }
 }
+
+#endif

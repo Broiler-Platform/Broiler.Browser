@@ -46,7 +46,7 @@ The preview is intended for evaluation and compatibility testing. Some web APIs 
 | Printing | Partial | Print the live document through Windows, Linux CUPS, or Android. Frame contents, CSS `@page` sizing and margins, and script-triggered printing are unsupported. |
 | Headless capture | Implemented | Export HTML or text after script execution, capture images, and write JavaScript evaluation results as JSON. |
 | Diagnostics | Implemented | Analyze a page, collect diagnostic files, run engine smoke tests, or reproduce layout failures with a seed. |
-| Alternative JavaScript engine | Experimental | The [VM configurations](docs/vm-javascript-profile.md) expose a test profile. Normal document loads still use Broiler.JS. |
+| Alternative JavaScript engine | Experimental | In the [VM configurations](docs/vm-javascript-profile.md) pages run on Broiler.VM, and `Release-VM` publishes as one Native AOT executable. The releases use Broiler.JS. |
 
 ### Surfaces, formats, and integrations
 

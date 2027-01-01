@@ -36,7 +36,8 @@ internal sealed class TestWindow : IDisposable
         _app = new BrowserApp(_host, () => _renderer, url, active => _tickArmed = active);
     }
 
-    public void Settle()
+    /// <summary>Runs the page until it has nothing left to do, and the status line says <paramref name="status"/>.</summary>
+    public void Settle(string status = "Done")
     {
         DateTimeOffset deadline = DateTimeOffset.UtcNow.AddMinutes(2);
         while (DateTimeOffset.UtcNow < deadline)
@@ -54,7 +55,7 @@ internal sealed class TestWindow : IDisposable
             if (_host.IsInvalidated)
                 _frame = _app.RenderFrame();
 
-            if (string.Equals(_app.Status, "Done", StringComparison.Ordinal) && _posted.IsEmpty && !_host.IsInvalidated
+            if (string.Equals(_app.Status, status, StringComparison.Ordinal) && _posted.IsEmpty && !_host.IsInvalidated
                 && !_tickArmed)
             {
                 break;
@@ -63,7 +64,7 @@ internal sealed class TestWindow : IDisposable
             Thread.Sleep(5);
         }
 
-        Assert.Equal("Done", _app.Status);
+        Assert.Equal(status, _app.Status);
         _frame = _app.RenderFrame();
     }
 

@@ -1,5 +1,7 @@
 using Broiler.HtmlBridge.Logging;
+#if !BROILER_VM_JS
 using Broiler.JavaScript.BuiltIns.Promise;
+#endif
 
 namespace Broiler.Cli;
 
@@ -11,18 +13,34 @@ namespace Broiler.Cli;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The one Broiler.JS type the command line names.</b> The tracker is the engine's own, and JSEAL
-/// has no contract for it yet. That still covers every page: under <c>Debug-VM</c>/<c>Release-VM</c>
-/// the document-bearing paths are served by Broiler.JS too (<c>BrowserApp.NewScriptEngine</c>), and
-/// only those paths run page scripts.
+/// <b>Broiler.JS says which they are, and Broiler.VM does not.</b> The tracker is the engine's own. JSEAL has no
+/// contract for it, and the VM's JavaScript profile no hook, so a build on Broiler.VM cannot tell
+/// (<see cref="AreKnown"/>), and its reports say that instead of a number.
 /// </para>
 /// <para>
 /// The Broiler repository compiled this in only when a patch adding the tracker had been applied to
-/// its Broiler.JS checkout. The tracker ships in the Broiler.JS packages now, so it is always here.
+/// its Broiler.JS checkout. The tracker ships in the Broiler.JS packages now, so every build on that engine has it.
 /// </para>
 /// </remarks>
 internal static class UnhandledRejections
 {
+#if BROILER_VM_JS
+    /// <summary>Whether the engine of this build says which rejections nobody has handled.</summary>
+    public static bool AreKnown => false;
+
+    /// <summary>Does nothing: the engine collects none.</summary>
+    public static void Track(bool enabled)
+    {
+    }
+
+    /// <summary>Does nothing: the engine collects none.</summary>
+    public static void Report()
+    {
+    }
+#else
+    /// <summary>Whether the engine of this build says which rejections nobody has handled.</summary>
+    public static bool AreKnown => true;
+
     /// <summary>Turns the engine's collection of unhandled rejections on or off.</summary>
     public static void Track(bool enabled) => JSPromiseRejectionTracker.Enabled = enabled;
 
@@ -41,4 +59,5 @@ internal static class UnhandledRejections
                 $"Unhandled promise rejection: {rejection.Describe()}");
         }
     }
+#endif
 }

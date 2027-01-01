@@ -67,18 +67,14 @@ jobs:
             Broiler.Linux.Browser.slnx \
             Broiler.Browser.Tests.slnx
 
-      # THIS PASS ASKS ABOUT A DIFFERENT CLOSURE AGAIN.
+      # THIS PASS ASKS ABOUT A DIFFERENT CLOSURE.
       #
-      # For a while it did not, and this comment said so: while the Broiler.VM
-      # projects were submodule checkouts, scripts/update-solutions.ps1 wrote every
-      # ProjectReference into every .slnx regardless of its Condition, so both passes
-      # evaluated the same project list. Now the -VM pair's one conditional reference
-      # is a PACKAGE -- Broiler.HtmlBridge.Scripting.Vm, in
-      # src/Broiler.Browser.Core -- and the restore this check runs honours its
-      # Condition. Under Debug-VM the closure gains that package and the Broiler.VM
-      # packages behind it, and this is the only pass that looks at them. Measured on
-      # 2026-09-24: 74 packages for the Windows and Linux heads under Debug, 82 under
-      # Debug-VM.
+      # The JavaScript engine is a package, and src/Broiler.Browser.Core references one
+      # of two by configuration: Broiler.HtmlBridge.Scripting brings Broiler.JS, and
+      # under the -VM pair Broiler.HtmlBridge.Scripting.Vm brings Broiler.VM instead.
+      # This is the only pass that looks at the second. Measured on 2027-01-01: 97
+      # packages for the Windows head and 94 for the Linux one under Debug, 95 and 92
+      # under Debug-VM.
       - name: Verify one assembly per name (VM profile)
         shell: bash
         env:
@@ -169,6 +165,17 @@ jobs:
           # The engine selection, on the one project that reads it.
           expect Release-VM BroilerJavaScriptEngine Vm src/Broiler.Browser.Core/Broiler.Browser.Core.csproj
           expect Release BroilerJavaScriptEngine BroilerJs src/Broiler.Browser.Core/Broiler.Browser.Core.csproj
+
+          # What a publish of a desktop program is: compiled by Native AOT with Broiler.VM,
+          # and not with Broiler.JS, which does not start then (eng/Broiler.NativeAot.props).
+          for project in \
+            src/Broiler.Browser.Windows/Broiler.Browser.Windows.csproj \
+            src/Broiler.Browser.Linux/Broiler.Browser.Linux.csproj \
+            src/Broiler.Browser.Cli/Broiler.Browser.Cli.csproj
+          do
+            expect Release-VM PublishAot true "$project"
+            expect Release PublishAot '' "$project"
+          done
 
           exit "$status"
 
@@ -292,24 +299,26 @@ jobs:
             solution: Broiler.Browser.Tests.slnx
             configuration: Release
             test: true
-          # Release-VM builds the browser against the Broiler.VM JavaScript profile
-          # (docs/vm-javascript-profile.md). VmScriptEngineTests and the JSEAL
-          # conformance cases left for Broiler.HtmlBridge with the engine seam; what
-          # this entry still asks is the embedder's question -- the browser's own host
-          # code (page loading, the render pipeline, the form controls) run against
-          # an engine that is not Broiler.JS, because BrowserApp.NewScriptEngine()
-          # picks the VM one under this configuration. A configuration nothing builds
-          # is a configuration that rots, and this one changes the package graph
-          # rather than just a runtime identifier.
+          # Release-VM is the same browser on the other engine: every script of a page
+          # runs on Broiler.VM, and there is no Broiler.JS in the build
+          # (docs/vm-javascript-profile.md). The engine's own tests, and the bridge's on
+          # it, are those repositories'. These ask the embedder's question: does the
+          # browser's own host code -- page loading, the render pipeline, the form
+          # controls, the command line -- do on this engine what it does on the other?
+          # On both hosts, because Broiler.VM compiles scripts to machine code, which
+          # follows each system's own calling convention.
           - name: Tests (Linux, VM profile)
             os: ubuntu-24.04
             solution: Broiler.Browser.Tests.slnx
             configuration: Release-VM
             test: true
-          # And one real head under the same configuration, on the other host: the
-          # heads add the platform backends over Broiler.Browser.Core, and the
-          # Windows one is the combination -- net10.0-windows plus the VM's net10.0
-          # assemblies -- that nothing else here covers.
+          - name: Tests (Windows, VM profile)
+            os: windows-latest
+            solution: Broiler.Browser.Tests.slnx
+            configuration: Release-VM
+            test: true
+          # And one real head under the same configuration, as a solution build. The
+          # `native-aot` job publishes both heads, by project.
           - name: Windows head (VM profile)
             os: windows-latest
             solution: Broiler.Windows.Browser.slnx
@@ -419,3 +428,52 @@ jobs:
             mode=(--self-contained false)
           fi
           dotnet publish ${{ matrix.project }} -c ${{ matrix.configuration }} "${mode[@]}"
+
+  # What Release-VM publishes: the program compiled by Native AOT, in which Broiler.VM
+  # compiles the scripts of a page (docs/vm-javascript-profile.md). Warnings of that
+  # compiler are errors (eng/Broiler.NativeAot.props). But a package can suppress one, and
+  # a program without any may still not start, or show no page, or run none of its scripts.
+  # So each one is run.
+  native-aot:
+    name: Native AOT ${{ matrix.rid }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: bash
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+            head: Broiler.Browser.Windows
+            extension: .exe
+          - rid: linux-x64
+            os: ubuntu-24.04
+            head: Broiler.Browser.Linux
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up
+        uses: ./.github/actions/setup-broiler
+
+      - name: Publish the browser
+        run: dotnet publish src/${{ matrix.head }}/${{ matrix.head }}.csproj -c Release-VM -r ${{ matrix.rid }} -o native/browser
+
+      - name: Publish the command line
+        run: dotnet publish src/Broiler.Browser.Cli/Broiler.Browser.Cli.csproj -c Release-VM -r ${{ matrix.rid }} -o native/cli
+
+      - name: Show a page in the browser
+        shell: pwsh
+        run: ./scripts/check-published-browser.ps1 native/browser/${{ matrix.head }}${{ matrix.extension }}
+
+      # The tests that start the command line, which here start the published one.
+      - name: Capture, evaluate and analyze pages with the command line
+        env:
+          BROILER_CLI: ${{ github.workspace }}/native/cli/Broiler.Cli${{ matrix.extension }}
+        run: dotnet test src/Broiler.Browser.Cli.Tests/Broiler.Browser.Cli.Tests.csproj -c Release-VM --filter CommandLineProcessTests

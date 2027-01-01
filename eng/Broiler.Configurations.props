@@ -12,8 +12,9 @@
       Debug        Release            the base configurations
       Debug-Linux  Release-Linux      pin linux-x64 on the Linux head
       Debug-Windows Release-Windows   pin win-x64 on the Windows head
-      Debug-VM     Release-VM         run script on the Broiler.VM JavaScript
-                                      profile instead of Broiler.JS
+      Debug-VM     Release-VM         run pages on Broiler.VM instead of
+                                      Broiler.JS; a publish of Release-VM is
+                                      Native AOT (eng/Broiler.NativeAot.props)
 
     WITHOUT THIS MAPPING A NAMED CONFIGURATION SILENTLY BUILDS AS NEITHER. The
     SDK keys DebugSymbols off `Configuration == 'Debug'` and Optimize off
@@ -122,18 +123,10 @@
       WHICH JAVASCRIPT ENGINE THE BROWSER'S SCRIPT ENGINE IS. `BroilerJs` is the
       default and what every configuration outside the -VM pair builds.
 
-      `Vm` does NOT remove Broiler.JS from the graph. The second half of that sentence
-      used to be "and cannot", on the grounds that the profile's host-capability ABI is
-      opaque bytes (VmBytes -> VmOpaqueRef) and a DOM cannot be projected through one.
-      That argument is true about the capability channel and was never about the whole
-      engine: the profile publishes an in-realm host surface a DOM-shaped embedder can
-      use, and Broiler.HtmlBridge/src/Broiler.HtmlBridge.Jseal.Vm is a JSEAL provider over it that declares
-      JsCapabilities.Document. What keeps Broiler.JS in the graph is this repository's
-      own seam — IDomBridgeRuntime.Attach takes a JSContext — and not the VM.
-
-      What `Vm` selects is which IScriptEngine the browser instantiates — see
-      docs/vm-javascript-profile.md for what that engine does and does not run on the VM,
-      and docs/jseal.md for the provider.
+      It selects the package src/Broiler.Browser.Core references, and with it which
+      IScriptEngine the browser instantiates. Each of the two brings its own engine and
+      nothing of the other, so under `Vm` there is no Broiler.JS in the graph. See
+      docs/vm-javascript-profile.md.
     -->
     <BroilerJavaScriptEngine Condition="'$(BroilerJavaScriptEngine)' == '' And ('$(Configuration)' == 'Debug-VM' Or '$(Configuration)' == 'Release-VM')">Vm</BroilerJavaScriptEngine>
     <BroilerJavaScriptEngine Condition="'$(BroilerJavaScriptEngine)' == ''">BroilerJs</BroilerJavaScriptEngine>

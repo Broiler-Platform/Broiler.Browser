@@ -121,7 +121,8 @@ internal static class HtmlReportPage
             Table(html, ["Script", "ms", "Completed"], js.Timings.OrderByDescending(static t => t.Ms).Take(30).Select(static t =>
                 new[] { t.Label, Ms(t.Ms), t.Succeeded ? "yes" : "threw" }));
             html.Append("<p>").Append(E($"Console: {(js.Console.Count == 0 ? "silent" : string.Join(", ", js.Console.Select(static c => $"{c.Key} ×{c.Value}")))}. " +
-                $"Exceptions thrown inside JavaScript, caught ones included: {js.JavaScriptExceptions}. " +
+                $"Exceptions thrown inside JavaScript, {JavaScriptEngine.ExceptionsSeen}: {js.JavaScriptExceptions}. " +
+                (js.UnhandledRejections is null ? $"Promise rejections that nobody handled are not known: {js.Engine} does not report them. " : string.Empty) +
                 $"Navigation not followed: {js.NavigationNotFollowed ?? "none"}. " +
                 $"Layouts caused by geometry questions: {js.GeometryLayouts} ({js.GeometryLayoutMs:0} ms).")).AppendLine("</p>");
             Table(html, ["Long turns and idle gaps (turn trace)"], js.LongTurns.Select(static t => new[] { t }));

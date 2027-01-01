@@ -42,9 +42,9 @@ namespace Broiler.Cli;
 /// </list>
 /// <para>
 /// <b>What <c>--analyze</c> changes on top</b> (<see cref="HeadlessBrowserOptions"/>): the profile's
-/// network is wrapped in a recorder before anything is composed over it, the page runs on Broiler.JS
-/// whatever the configuration, every script evaluation is timed, and the layout view that answers the
-/// scripts' geometry questions is wrapped in a timer. None of them changes what the page is given.
+/// network is wrapped in a recorder before anything is composed over it, every script evaluation is
+/// timed, and the layout view that answers the scripts' geometry questions is wrapped in a timer. None
+/// of them changes what the page is given.
 /// </para>
 /// </remarks>
 internal sealed class HeadlessBrowser : IDisposable
@@ -74,7 +74,7 @@ internal sealed class HeadlessBrowser : IDisposable
                 DocumentFor,
                 options.WrapLayoutView,
                 options.Viewport)));
-        Engine = options.BroilerJsOnly ? new ScriptEngine(_bridges) : BrowserApp.NewScriptEngine(_bridges);
+        Engine = BrowserApp.NewScriptEngine(_bridges);
         if (options.Profiler is { } profiler)
             Engine.Profiler = profiler;
 
@@ -268,13 +268,6 @@ internal sealed record HeadlessBrowserOptions
     /// view's — whoever sends it.
     /// </summary>
     public Func<IBrowserRequestTransport, IBrowserRequestTransport>? WrapNetwork { get; init; }
-
-    /// <summary>
-    /// Runs the page on Broiler.JS whatever the build configuration, instead of the engine
-    /// <see cref="BrowserApp.NewScriptEngine"/> picks — which under <c>Debug-VM</c>/<c>Release-VM</c>
-    /// is the Broiler.VM JavaScript profile in front of Broiler.JS.
-    /// </summary>
-    public bool BroilerJsOnly { get; init; }
 
     /// <summary>Times every script evaluation the engine performs.</summary>
     public ScriptProfilingHook? Profiler { get; init; }
