@@ -74,6 +74,7 @@ public sealed class JsErrorDigestTests
     // The wording JSValue.GetValue raises, shared with other engines.
     [InlineData("TypeError: Cannot read properties of undefined (reading 'startup')", "startup", "property")]
     [InlineData("Cannot read properties of null (reading 'observe')", "observe", "property")]
+    [InlineData("TypeError: Cannot set properties of undefined (setting 'dataLayer')", "dataLayer", "property")]
     // Callables.
     [InlineData("window.scheduler.postTask is not a function", "window.scheduler.postTask", "callable")]
     [InlineData("ResizeObserver is not a constructor", "ResizeObserver", "callable")]

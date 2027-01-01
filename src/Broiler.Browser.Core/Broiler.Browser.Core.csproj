@@ -11,29 +11,20 @@
   </PropertyGroup>
 
   <!--
-    THE ONLY CONDITIONAL REFERENCE IN THIS REPOSITORY, AND THE REASON THE -VM CONFIGURATIONS EXIST.
+    THE JAVASCRIPT ENGINE: ONE OF TWO PACKAGES, AND THE REASON THE -VM CONFIGURATIONS EXIST.
     $(BroilerJavaScriptEngine) is set from the configuration name by eng/Broiler.Configurations.props
-    and is `Vm` for Debug-VM and Release-VM. Under every other configuration this reference is
-    absent, so nothing of Broiler.VM is restored, built or copied.
+    and is `Vm` for Debug-VM and Release-VM. Each package brings its engine and nothing of the other:
+    a build without -VM restores no Broiler.VM, and a -VM build no Broiler.JS. The second half is what
+    lets a -VM build be compiled by Native AOT, as an application with Broiler.JS in it does not start
+    then (docs/vm-javascript-profile.md). The tests hold both halves (ScriptEngineClosureTests).
 
-    TWO THINGS A READER SHOULD NOT INFER FROM IT.
-
-    It does not remove Broiler.JS: Broiler.HtmlBridge.Dom binds the document to Broiler.JavaScript
-    types and is reached from here through Scripting either way. What the configuration selects is
-    which IScriptEngine BrowserApp instantiates — see the #if in BrowserApp.cs and
-    docs/vm-javascript-profile.md.
-
-    What it no longer does is put VM projects into the generated solutions. While this was a
-    ProjectReference to a checkout, scripts/update-solutions.ps1 read it regardless of its
-    Condition, so all four .slnx files listed the VM projects and built them in every
-    configuration. As a PackageReference it is not a project at all: the solutions list only this
-    repository's own projects, and restore honours the Condition, so a solution build under Debug
-    or Release is as VM-free as a project-level one. Debug-VM and Release-VM still reach the Visual
-    Studio dropdown through the `configurations` in eng/solutions.json and
-    eng/Broiler.ConfigurationNames.targets.
+    BrowserApp.NewScriptEngine has the #if that goes with it.
   -->
   <ItemGroup Condition="'$(BroilerJavaScriptEngine)' == 'Vm'">
     <PackageReference Include="Broiler.HtmlBridge.Scripting.Vm" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(BroilerJavaScriptEngine)' != 'Vm'">
+    <PackageReference Include="Broiler.HtmlBridge.Scripting" />
   </ItemGroup>
 
   <ItemGroup>
@@ -72,7 +63,6 @@
     <PackageReference Include="Broiler.HTML.Image" />
     <PackageReference Include="Broiler.HtmlBridge.Core" />
     <PackageReference Include="Broiler.HtmlBridge.Dom" />
-    <PackageReference Include="Broiler.HtmlBridge.Scripting" />
     <PackageReference Include="Broiler.Net" />
     <PackageReference Include="Broiler.Input.Keyboard" />
     <PackageReference Include="Broiler.Input.Mouse" />

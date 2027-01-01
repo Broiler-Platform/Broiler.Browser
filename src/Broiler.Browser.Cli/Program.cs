@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using Broiler.HTML.Image;
 using Broiler.HtmlBridge.Logging;
 
@@ -34,6 +34,10 @@ public class Program
         // Composition root: register the concrete image codecs Broiler.Graphics decodes/encodes with.
         Broiler.Graphics.Imaging.BImageCodecs.Use(
             new Broiler.Media.MediaCodecCatalog(Broiler.Media.Image.Managed.ManagedImageCodecs.CreateCodecs()));
+
+        // And what Broiler.HTML.Image draws with. Unasked, it finds that only by loading an assembly by its name, and it does not
+        // do so under the settings of a program for Native AOT, which a build of one has too (eng/Broiler.NativeAot.props).
+        Broiler.HTML.Graphics.HtmlGraphicsRuntime.EnsureInitialized();
 
         // Repeatable inputs: one is the single-input path this CLI has always had, more than
         // one is a batch. Accumulating rather than overwriting is what makes `--url a --url b`
@@ -841,7 +845,7 @@ public class Program
         Console.WriteLine("                         are drained between them, so an expression that starts the page's");
         Console.WriteLine("                         work has settled before the next one reads what it produced");
         Console.WriteLine("  --evaluate-html-output <FILE>  Also write the post-script DOM as HTML to FILE");
-        Console.WriteLine("  --analyze <URL>        Load, run and render the page on Broiler.JS (never the VM profile) and");
+        Console.WriteLine("  --analyze <URL>        Load, run and render the page and");
         Console.WriteLine("                         write an analysis of it into --output-dir: report.html/.md/.json with");
         Console.WriteLine("                         ranked findings; screenshots with and without scripts, full page and");
         Console.WriteLine("                         with layout boxes outlined; every document, script, stylesheet, image");
@@ -856,7 +860,8 @@ public class Program
         Console.WriteLine("                         and exception as it happens, not only each phase");
         Console.WriteLine("  --sample-stacks        With --analyze, take the process's stacks with dotnet-stack while a");
         Console.WriteLine("                         phase runs longer than 5 s, and rank the Broiler methods it was in");
-        Console.WriteLine("                         (dotnet tool install -g dotnet-stack)");
+        Console.WriteLine("                         (dotnet tool install -g dotnet-stack); not in a program that");
+        Console.WriteLine("                         Native AOT compiled");
         Console.WriteLine("  --no-window            With --analyze, do not show the page in the browser window as well,");
         Console.WriteLine("                         which loads and runs it a second time");
         Console.WriteLine("  --submit-form <INDEX>  With --analyze, submit a zero-based form from the fetched page first,");
@@ -947,21 +952,18 @@ public class Program
             return;
 
         var renderBackend = CaptureArtifactMetadata.CurrentRenderBackend;
-        var jsonEntries = snapshot.Select(e => new
+        Console.WriteLine(IndentedJson.Text(IndentedJson.ArrayOf(snapshot.Select(e => new JsonObject
         {
-            timestamp = e.Timestamp.ToString("o"),
-            category = e.Category.ToString(),
-            level = e.Level.ToString(),
-            context = e.Context,
-            message = e.Message,
-            exception = e.Exception?.ToString(),
-            renderBackendId = renderBackend.Id,
-            renderBackendDisplayName = renderBackend.DisplayName,
-            renderBackendLabel = renderBackend.Label,
-        });
-
-        var json = JsonSerializer.Serialize(jsonEntries, new JsonSerializerOptions { WriteIndented = true });
-        Console.WriteLine(json);
+            ["timestamp"] = e.Timestamp.ToString("o"),
+            ["category"] = e.Category.ToString(),
+            ["level"] = e.Level.ToString(),
+            ["context"] = e.Context,
+            ["message"] = e.Message,
+            ["exception"] = e.Exception?.ToString(),
+            ["renderBackendId"] = renderBackend.Id,
+            ["renderBackendDisplayName"] = renderBackend.DisplayName,
+            ["renderBackendLabel"] = renderBackend.Label,
+        }))));
     }
 }
 
@@ -985,11 +987,11 @@ internal static class CaptureArtifactMetadata
         ArgumentException.ThrowIfNullOrEmpty(outputPath);
 
         var renderBackend = CurrentRenderBackend;
-        var metadata = new Dictionary<string, object?>
+        var metadata = new JsonObject
         {
             ["generatedAt"] = DateTime.UtcNow.ToString("o"),
             ["imagePath"] = Path.GetFileName(outputPath),
-            ["renderBackend"] = new Dictionary<string, string>
+            ["renderBackend"] = new JsonObject
             {
                 ["id"] = renderBackend.Id,
                 ["displayName"] = renderBackend.DisplayName,
@@ -997,11 +999,6 @@ internal static class CaptureArtifactMetadata
             },
         };
 
-        var json = JsonSerializer.Serialize(metadata, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-        });
-
-        File.WriteAllText(GetSidecarPath(outputPath), json);
+        File.WriteAllText(GetSidecarPath(outputPath), IndentedJson.Text(metadata));
     }
 }

@@ -1,6 +1,8 @@
 using Broiler.Graphics.Imaging;
 using Broiler.Native.Windows;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Runtime.Versioning;
@@ -22,11 +24,18 @@ internal static class Program
         // CSS submodule). MSBuild dedups them and drops their runtime entry from deps.json,
         // so the host never probes for them even though the DLLs are in the output folder.
         // Fall back to loading any such assembly directly from the application directory.
-        AssemblyLoadContext.Default.Resolving += ResolveFromAppDirectory;
+        // Not in a program for Native AOT, which has every assembly compiled into it. A build of one runs without this too, as it
+        // has the settings of the program (eng/Broiler.NativeAot.props).
+        if (RuntimeFeature.IsDynamicCodeSupported)
+            AssemblyLoadContext.Default.Resolving += ResolveFromAppDirectory;
 
         // Composition root: register the concrete image codecs Broiler.Graphics decodes/encodes with.
         BImageCodecs.Use(
             new Broiler.Media.MediaCodecCatalog(Broiler.Media.Image.Managed.ManagedImageCodecs.CreateCodecs()));
+
+        // And what Broiler.HTML.Image draws with. Unasked, it finds that only by loading an assembly by its name, and it does not
+        // do so under the settings of a program for Native AOT, which a build of one has too (eng/Broiler.NativeAot.props).
+        Broiler.HTML.Graphics.HtmlGraphicsRuntime.EnsureInitialized();
 
         if (!ConfirmPreviewSafetyNotice())
             return 0;
@@ -56,6 +65,7 @@ internal static class Program
         }
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Main adds it only where assemblies can be loaded, and nothing is trimmed there.")]
     private static Assembly? ResolveFromAppDirectory(AssemblyLoadContext context, AssemblyName name)
     {
         if (string.IsNullOrEmpty(name.Name))

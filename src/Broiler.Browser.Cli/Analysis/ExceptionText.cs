@@ -1,7 +1,13 @@
+#if !BROILER_VM_JS
 using System.Collections.Concurrent;
 using System.Reflection;
+#endif
 using System.Text;
+#if BROILER_VM_JS
+using Broiler.JSeal;
+#else
 using Broiler.JavaScript.Runtime;
+#endif
 
 namespace Broiler.Cli.Analysis;
 
@@ -10,7 +16,7 @@ namespace Broiler.Cli.Analysis;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Why an exception's message can run page code.</b> Broiler.JS's <see cref="JSException.Message"/>
+/// <b>Why an exception's message can run page code.</b> Broiler.JS's <c>JSException.Message</c>
 /// is the thrown value rendered the way JavaScript renders it: for an Error it reads the error's
 /// <c>message</c> property, and for any other thrown value it calls that value's <c>toString</c>. A
 /// page can define either — a getter on a custom error class, a <c>toString</c> on a thrown object —
@@ -21,7 +27,7 @@ namespace Broiler.Cli.Analysis;
 /// </para>
 /// <para>
 /// <b>What it reads instead.</b> An Error object keeps the message it was constructed with as a plain
-/// .NET property (<see cref="IJSError.Message"/>), which is what an <c>Error</c>, a <c>TypeError</c> or a
+/// .NET property (<c>IJSError.Message</c>), which is what an <c>Error</c>, a <c>TypeError</c> or a
 /// DOM error thrown by the engine or by the page reports here. Any other thrown value — a string, an
 /// object — is described by the text the engine itself rendered on the throwing thread when it built
 /// the exception (<c>RawMessage</c>). That property is internal to the engine, so it is read by
@@ -33,14 +39,13 @@ namespace Broiler.Cli.Analysis;
 /// <c>Error</c> the page constructs builds its exception before its message is assigned, and renders
 /// as <c>Error: </c> with the message missing.
 /// </para>
+/// <para>
+/// <b>Broiler.VM's have a text like any other exception's</b> (<c>JsEngineException</c>, in a build on it): the engine has
+/// put it together when it threw, and reading it runs nothing.
+/// </para>
 /// </remarks>
 internal static class ExceptionText
 {
-    private const string UnreadableJavaScriptMessage =
-        "(message not read: rendering it would run the page's JavaScript)";
-
-    private static readonly ConcurrentDictionary<Type, PropertyInfo?> RawMessageProperties = new();
-
     /// <summary>
     /// <paramref name="exception"/>'s message, or for a JavaScript exception the message of the value
     /// it threw, read without rendering it. Never throws and never runs JavaScript.
@@ -49,21 +54,34 @@ internal static class ExceptionText
     {
         try
         {
+#if !BROILER_VM_JS
             if (exception is JSException javaScript)
                 return JavaScriptMessage(javaScript);
+#endif
 
-            // AggregateException.Message appends each inner exception's Message, and a wrapped
-            // JSException's renders the page's thrown value; so it is put together here instead.
+            // AggregateException.Message appends each inner exception's Message, and that of a wrapped
+            // exception of Broiler.JS renders the page's thrown value; so it is put together here instead.
             if (exception is AggregateException aggregate)
                 return AggregateMessage(aggregate);
 
-            return exception.Message;
+            return exception.Message + Place(exception);
         }
         catch (Exception)
         {
             return "(message unavailable)";
         }
     }
+
+    /// <summary>
+    /// Where a script is not one, as <c> (line 2, column 9)</c>, or nothing. Broiler.VM has that beside its message, which does
+    /// not say it, and Broiler.JS in the message.
+    /// </summary>
+    public static string Place(Exception? exception) =>
+#if BROILER_VM_JS
+        exception is JsEngineException { SourceLine: { } line, SourceColumn: { } column } ? $" (line {line}, column {column})" : string.Empty;
+#else
+        string.Empty;
+#endif
 
     /// <summary>
     /// The exception and its inner exceptions as <c>Type: message</c> lines, each read with
@@ -88,6 +106,15 @@ internal static class ExceptionText
             ? $"{inner.Count} errors occurred: {shown} | …"
             : $"{inner.Count} error(s) occurred: {shown}";
     }
+
+#if BROILER_VM_JS
+    /// <summary>Whether <paramref name="type"/> is, or derives from, the engine's JavaScript exception.</summary>
+    public static bool IsJavaScriptException(Type type) => typeof(JsEngineException).IsAssignableFrom(type);
+#else
+    private const string UnreadableJavaScriptMessage =
+        "(message not read: rendering it would run the page's JavaScript)";
+
+    private static readonly ConcurrentDictionary<Type, PropertyInfo?> RawMessageProperties = new();
 
     /// <summary>Whether <paramref name="type"/> is, or derives from, the engine's JavaScript exception.</summary>
     public static bool IsJavaScriptException(Type type) => typeof(JSException).IsAssignableFrom(type);
@@ -118,6 +145,21 @@ internal static class ExceptionText
         return name.Length > 2 && name.StartsWith("JS", StringComparison.Ordinal) ? name[2..] : name;
     }
 
+    private static PropertyInfo? FindRawMessage(Type type)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            var property = current.GetProperty(
+                "RawMessage",
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
+            if (property is not null && property.PropertyType == typeof(string))
+                return property;
+        }
+
+        return null;
+    }
+#endif
+
     private static void Append(StringBuilder builder, Exception exception, int depth)
     {
         // A cycle in InnerException is not supposed to exist, and a diagnostic must not hang on one.
@@ -138,19 +180,5 @@ internal static class ExceptionText
         {
             Append(builder, inner, depth + 1);
         }
-    }
-
-    private static PropertyInfo? FindRawMessage(Type type)
-    {
-        for (var current = type; current is not null; current = current.BaseType)
-        {
-            var property = current.GetProperty(
-                "RawMessage",
-                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.DeclaredOnly);
-            if (property is not null && property.PropertyType == typeof(string))
-                return property;
-        }
-
-        return null;
     }
 }

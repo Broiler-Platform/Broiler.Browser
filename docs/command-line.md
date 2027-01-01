@@ -13,6 +13,14 @@ pipeline.
 dotnet run --project src/Broiler.Browser.Cli/Broiler.Browser.Cli.csproj -c Release -- --help
 ```
 
+For many runs, or a machine without .NET, a publish of `Release-VM` makes one executable of it, compiled by
+[Native AOT](vm-javascript-profile.md#native-aot). It runs pages on Broiler.VM. A capture of a small page takes it
+0.3 seconds, and the build above four, most of which goes into starting:
+
+```bash
+dotnet publish src/Broiler.Browser.Cli/Broiler.Browser.Cli.csproj -c Release-VM -r linux-x64 -o broiler-cli
+```
+
 ## What it does
 
 | Command | Writes |
@@ -43,10 +51,12 @@ dotnet run --project src/Broiler.Browser.Cli/Broiler.Browser.Cli.csproj -c Relea
 way a capture does, runs it, renders it, and writes one directory that holds everything the run
 produced and a report that ranks what looks wrong. Open `report.html` first.
 
-**It always runs the page on Broiler.JS.** The capture commands run a page on the engine the build
-configuration picks, which under `Debug-VM`/`Release-VM` puts the Broiler.VM JavaScript profile in
-front of Broiler.JS. The analysis composes Broiler.JS directly in every configuration
-(`HeadlessBrowserOptions.BroilerJsOnly`), and the report names the engine and its version.
+**It runs the page on the engine the window has**: Broiler.VM in a build under `Debug-VM`/`Release-VM`,
+Broiler.JS in any other. The report names the engine and its version. Analyses of one page from both
+kinds of build tell a fault of an engine from one of the page. Two things a report on Broiler.VM
+cannot list, and says so: the promise rejections that nobody handled, and most of the exceptions that
+the page threw and caught itself. [What is different there](vm-javascript-profile.md#what-is-different-on-broilervm)
+has more.
 
 | File | What is in it |
 |---|---|
@@ -135,12 +145,13 @@ script failure and console message as it happens, each geometry question that la
 (those that took 10 ms or more), and the first 300 exceptions (all of them are in `exceptions.log`).
 `--analysis-timeout <SECS>` bounds the whole run (default 300, `0` for none, at most 30 days): when
 it runs out, the watchdog writes what there is and the process exits with code 3, because nothing
-below the command line bounds a script that loops or a layout that does not end. An exception counts
+below the command line limits the time that a script or a layout takes. An exception counts
 once however often it is rethrown on its way out, and one thrown with the stack nearly exhausted is
 counted without being recorded, so that recording it cannot overflow the stack. Reusing an output
 directory clears the files an earlier analysis wrote there first; nothing else in it is touched. `--sample-stacks` takes the process's stacks with
 `dotnet-stack` (`dotnet tool install -g dotnet-stack`) every few seconds while a phase runs longer
-than five, and ranks the Broiler methods the busy threads were in. `--analyze` repeated analyses each
+than five, and ranks the Broiler methods the busy threads were in; of a program that Native AOT compiled, that tool
+cannot read any. `--analyze` repeated analyses each
 page in its own child process, one after another, into `<DIR>/<page name>`: the exception log
 listens to the whole process, and concurrent analyses would also measure each other.
 
