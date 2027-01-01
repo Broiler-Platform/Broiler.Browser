@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Broiler.Cli.Analysis;
 using Broiler.HtmlBridge.Core.Diagnostics;
 using Broiler.HtmlBridge.Logging;
@@ -581,44 +582,50 @@ internal sealed class DiagnosticSession : IDisposable
         var groups = JsErrorDigest.Group(messages, failures.Select(static e => e.Context).ToArray());
         var missing = JsErrorDigest.MissingApis(messages);
 
-        var jsonOptions = new JsonSerializerOptions { WriteIndented = true };
-
         if (_resourceDirectory is not null)
         {
             File.WriteAllText(
                 Path.Combine(_resourceDirectory, "index.json"),
-                JsonSerializer.Serialize(resources, jsonOptions));
+                JsonSerializer.Serialize(resources, BundleJsonTypes.Default.ResourceRecordArray));
         }
 
         File.WriteAllText(
             Path.Combine(directory, "diagnostics.json"),
-            JsonSerializer.Serialize(
-                new
+            IndentedJson.Text(new JsonObject
+            {
+                ["generatedAt"] = DateTime.UtcNow.ToString("o"),
+                ["totals"] = new JsonObject
                 {
-                    generatedAt = DateTime.UtcNow.ToString("o"),
-                    totals = new
-                    {
-                        logEntries = entries.Length,
-                        droppedLogEntries = dropped,
-                        javascriptFailures = failures.Length,
-                        distinctFailures = groups.Count,
-                        resources = resources.Length,
-                        failedResources = resources.Count(static r => r.Error is not null),
-                        exceptions = _exceptions?.Total ?? 0,
-                    },
-                    distinctErrors = groups.Select(static g => new { g.Count, g.Example, context = g.FirstContext }),
-                    missingApis = missing,
-                    entries = entries.Select(static e => new
-                    {
-                        timestamp = e.Timestamp.ToString("o"),
-                        category = e.Category.ToString(),
-                        level = e.Level.ToString(),
-                        context = e.Context,
-                        message = e.Message,
-                        exception = e.Exception?.ToString(),
-                    }),
+                    ["logEntries"] = entries.Length,
+                    ["droppedLogEntries"] = dropped,
+                    ["javascriptFailures"] = failures.Length,
+                    ["distinctFailures"] = groups.Count,
+                    ["resources"] = resources.Length,
+                    ["failedResources"] = resources.Count(static r => r.Error is not null),
+                    ["exceptions"] = _exceptions?.Total ?? 0,
                 },
-                jsonOptions));
+                ["distinctErrors"] = IndentedJson.ArrayOf(groups.Select(static g => new JsonObject
+                {
+                    ["Count"] = g.Count,
+                    ["Example"] = g.Example,
+                    ["context"] = g.FirstContext,
+                })),
+                ["missingApis"] = IndentedJson.ArrayOf(missing.Select(static m => new JsonObject
+                {
+                    ["Name"] = m.Name,
+                    ["Kind"] = m.Kind,
+                    ["Count"] = m.Count,
+                })),
+                ["entries"] = IndentedJson.ArrayOf(entries.Select(static e => new JsonObject
+                {
+                    ["timestamp"] = e.Timestamp.ToString("o"),
+                    ["category"] = e.Category.ToString(),
+                    ["level"] = e.Level.ToString(),
+                    ["context"] = e.Context,
+                    ["message"] = e.Message,
+                    ["exception"] = e.Exception?.ToString(),
+                })),
+            }));
 
         if (_options.WriteSummary)
         {

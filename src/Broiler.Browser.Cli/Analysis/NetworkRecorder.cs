@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Broiler.Net.Http;
 
 namespace Broiler.Cli.Analysis;
@@ -93,6 +94,9 @@ internal sealed record NetworkEntry
     /// <summary>Whether the request failed or was answered with an HTTP error status.</summary>
     public bool IsFailure => Error is not null || Status is >= 400 || BodyError is not null;
 }
+
+/// <summary>A line of <c>network-events.jsonl</c>: what happened to a request, and the request as it was then.</summary>
+internal sealed record NetworkEvent(string Event, NetworkEntry Entry);
 
 /// <summary>
 /// Records every request that goes through the page's network — the document, its scripts, its
@@ -293,7 +297,7 @@ internal sealed class NetworkRecorder
         // append flushes managed buffers before returning to code that might crash the process.
         try
         {
-            var line = JsonSerializer.Serialize(new { Event = eventName, Entry = entry }, JournalJson) + Environment.NewLine;
+            var line = AnalysisJson.Text(new NetworkEvent(eventName, entry), JournalJson) + Environment.NewLine;
             lock (_journalSync)
                 File.AppendAllText(_journalPath, line);
         }
@@ -584,76 +588,76 @@ internal sealed class NetworkRecorder
     /// The requests as an HTTP Archive (HAR 1.2), the format browser developer tools import, so a
     /// run's network can be opened in the same waterfall a browser shows for the page.
     /// </summary>
-    public static object ToHar(IReadOnlyList<NetworkEntry> entries, string pageUrl, DateTime pageStarted, string creatorVersion)
+    public static JsonObject ToHar(IReadOnlyList<NetworkEntry> entries, string pageUrl, DateTime pageStarted, string creatorVersion) => new()
     {
-        return new
+        ["log"] = new JsonObject
         {
-            log = new
+            ["version"] = "1.2",
+            ["creator"] = new JsonObject { ["name"] = "Broiler.Cli --analyze", ["version"] = creatorVersion },
+            ["pages"] = new JsonArray(new JsonObject
             {
-                version = "1.2",
-                creator = new { name = "Broiler.Cli --analyze", version = creatorVersion },
-                pages = new[]
-                {
-                    new
-                    {
-                        startedDateTime = pageStarted.ToString("o", CultureInfo.InvariantCulture),
-                        id = "page_1",
-                        title = pageUrl,
-                        pageTimings = new { onContentLoad = -1, onLoad = -1 },
-                    },
-                },
-                entries = entries.Select(static e => new
-                {
-                    pageref = "page_1",
-                    startedDateTime = e.Started.ToString("o", CultureInfo.InvariantCulture),
-                    time = e.CompleteMs ?? e.HeadersMs,
-                    request = new
-                    {
-                        method = e.Method,
-                        url = e.Url,
-                        httpVersion = e.HttpVersion ?? "HTTP/1.1",
-                        cookies = Array.Empty<object>(),
-                        headers = e.RequestHeaders.Select(static h => new { name = h.Key, value = h.Value }),
-                        queryString = QueryString(e.Url),
-                        headersSize = -1,
-                        bodySize = -1,
-                    },
-                    response = new
-                    {
-                        status = e.Status ?? 0,
-                        statusText = e.StatusText ?? e.Error ?? string.Empty,
-                        httpVersion = e.HttpVersion ?? "HTTP/1.1",
-                        cookies = Array.Empty<object>(),
-                        headers = e.ResponseHeaders.Select(static h => new { name = h.Key, value = h.Value }),
-                        content = new
-                        {
-                            size = e.BodyBytes,
-                            mimeType = e.ContentType ?? "x-unknown",
-                        },
-                        redirectURL = e.Redirects.Count > 1 ? e.FinalUrl ?? string.Empty : string.Empty,
-                        headersSize = -1,
-                        bodySize = e.Body == BodyState.NotRead ? -1 : e.BodyBytes,
-                    },
-                    cache = new { },
-                    timings = new
-                    {
-                        send = 0,
-                        wait = e.HeadersMs,
-                        receive = e.CompleteMs is { } complete ? Math.Max(0, Math.Round(complete - e.HeadersMs, 1)) : 0,
-                    },
-                    _destination = e.Destination,
-                    _scope = e.Scope,
-                    _requestHeadersCapturePoint = e.RequestHeadersCapturePoint,
-                    _initiator = e.Initiator,
-                    _error = e.Error,
-                    _bodyState = e.Body.ToString(),
-                    _savedAs = e.SavedAs,
-                }),
-            },
-        };
-    }
+                ["startedDateTime"] = pageStarted.ToString("o", CultureInfo.InvariantCulture),
+                ["id"] = "page_1",
+                ["title"] = pageUrl,
+                ["pageTimings"] = new JsonObject { ["onContentLoad"] = -1, ["onLoad"] = -1 },
+            }),
+            ["entries"] = ArrayOf(entries.Select(HarEntry)),
+        },
+    };
 
-    private static IEnumerable<object> QueryString(string url)
+    private static JsonObject HarEntry(NetworkEntry e) => new()
+    {
+        ["pageref"] = "page_1",
+        ["startedDateTime"] = e.Started.ToString("o", CultureInfo.InvariantCulture),
+        ["time"] = e.CompleteMs ?? e.HeadersMs,
+        ["request"] = new JsonObject
+        {
+            ["method"] = e.Method,
+            ["url"] = e.Url,
+            ["httpVersion"] = e.HttpVersion ?? "HTTP/1.1",
+            ["cookies"] = new JsonArray(),
+            ["headers"] = ArrayOf(e.RequestHeaders.Select(static h => NameAndValue(h.Key, h.Value))),
+            ["queryString"] = ArrayOf(QueryString(e.Url)),
+            ["headersSize"] = -1,
+            ["bodySize"] = -1,
+        },
+        ["response"] = new JsonObject
+        {
+            ["status"] = e.Status ?? 0,
+            ["statusText"] = e.StatusText ?? e.Error ?? string.Empty,
+            ["httpVersion"] = e.HttpVersion ?? "HTTP/1.1",
+            ["cookies"] = new JsonArray(),
+            ["headers"] = ArrayOf(e.ResponseHeaders.Select(static h => NameAndValue(h.Key, h.Value))),
+            ["content"] = new JsonObject
+            {
+                ["size"] = e.BodyBytes,
+                ["mimeType"] = e.ContentType ?? "x-unknown",
+            },
+            ["redirectURL"] = e.Redirects.Count > 1 ? e.FinalUrl ?? string.Empty : string.Empty,
+            ["headersSize"] = -1,
+            ["bodySize"] = e.Body == BodyState.NotRead ? -1 : e.BodyBytes,
+        },
+        ["cache"] = new JsonObject(),
+        ["timings"] = new JsonObject
+        {
+            ["send"] = 0,
+            ["wait"] = e.HeadersMs,
+            ["receive"] = e.CompleteMs is { } complete ? Math.Max(0, Math.Round(complete - e.HeadersMs, 1)) : 0,
+        },
+        ["_destination"] = e.Destination,
+        ["_scope"] = e.Scope,
+        ["_requestHeadersCapturePoint"] = e.RequestHeadersCapturePoint,
+        ["_initiator"] = e.Initiator,
+        ["_error"] = e.Error,
+        ["_bodyState"] = e.Body.ToString(),
+        ["_savedAs"] = e.SavedAs,
+    };
+
+    private static JsonArray ArrayOf(IEnumerable<JsonObject> items) => new([.. items]);
+
+    private static JsonObject NameAndValue(string name, string value) => new() { ["name"] = name, ["value"] = value };
+
+    private static IEnumerable<JsonObject> QueryString(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Query.Length <= 1)
             return [];
@@ -663,11 +667,9 @@ internal sealed class NetworkRecorder
             .Select(static pair =>
             {
                 var eq = pair.IndexOf('=');
-                return (object)new
-                {
-                    name = WebUtility.UrlDecode(eq < 0 ? pair : pair[..eq]),
-                    value = eq < 0 ? string.Empty : WebUtility.UrlDecode(pair[(eq + 1)..]),
-                };
+                return NameAndValue(
+                    WebUtility.UrlDecode(eq < 0 ? pair : pair[..eq]),
+                    eq < 0 ? string.Empty : WebUtility.UrlDecode(pair[(eq + 1)..]));
             });
     }
 }

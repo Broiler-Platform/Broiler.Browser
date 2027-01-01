@@ -80,6 +80,14 @@ internal sealed record DocumentSummary(
     int Bytes,
     IReadOnlyList<string> Redirects);
 
+/// <summary>What an analysis knows before the browser window loads the page a second time (<c>checkpoint-before-window.json</c>).</summary>
+internal sealed record AnalysisCheckpoint(
+    string Stage,
+    AnalysisReport Report,
+    IReadOnlyList<NetworkEntry> Network,
+    IReadOnlyList<BridgePhase>? BridgePhases,
+    IReadOnlyList<ResourceRecord> Resources);
+
 /// <summary>What the page's scripts did.</summary>
 internal sealed record ScriptingSummary
 {

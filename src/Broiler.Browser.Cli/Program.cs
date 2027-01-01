@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Text.Json;
+using System.Text.Json.Nodes;
 using Broiler.HTML.Image;
 using Broiler.HtmlBridge.Logging;
 
@@ -947,21 +947,18 @@ public class Program
             return;
 
         var renderBackend = CaptureArtifactMetadata.CurrentRenderBackend;
-        var jsonEntries = snapshot.Select(e => new
+        Console.WriteLine(IndentedJson.Text(IndentedJson.ArrayOf(snapshot.Select(e => new JsonObject
         {
-            timestamp = e.Timestamp.ToString("o"),
-            category = e.Category.ToString(),
-            level = e.Level.ToString(),
-            context = e.Context,
-            message = e.Message,
-            exception = e.Exception?.ToString(),
-            renderBackendId = renderBackend.Id,
-            renderBackendDisplayName = renderBackend.DisplayName,
-            renderBackendLabel = renderBackend.Label,
-        });
-
-        var json = JsonSerializer.Serialize(jsonEntries, new JsonSerializerOptions { WriteIndented = true });
-        Console.WriteLine(json);
+            ["timestamp"] = e.Timestamp.ToString("o"),
+            ["category"] = e.Category.ToString(),
+            ["level"] = e.Level.ToString(),
+            ["context"] = e.Context,
+            ["message"] = e.Message,
+            ["exception"] = e.Exception?.ToString(),
+            ["renderBackendId"] = renderBackend.Id,
+            ["renderBackendDisplayName"] = renderBackend.DisplayName,
+            ["renderBackendLabel"] = renderBackend.Label,
+        }))));
     }
 }
 
@@ -985,11 +982,11 @@ internal static class CaptureArtifactMetadata
         ArgumentException.ThrowIfNullOrEmpty(outputPath);
 
         var renderBackend = CurrentRenderBackend;
-        var metadata = new Dictionary<string, object?>
+        var metadata = new JsonObject
         {
             ["generatedAt"] = DateTime.UtcNow.ToString("o"),
             ["imagePath"] = Path.GetFileName(outputPath),
-            ["renderBackend"] = new Dictionary<string, string>
+            ["renderBackend"] = new JsonObject
             {
                 ["id"] = renderBackend.Id,
                 ["displayName"] = renderBackend.DisplayName,
@@ -997,11 +994,6 @@ internal static class CaptureArtifactMetadata
             },
         };
 
-        var json = JsonSerializer.Serialize(metadata, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-        });
-
-        File.WriteAllText(GetSidecarPath(outputPath), json);
+        File.WriteAllText(GetSidecarPath(outputPath), IndentedJson.Text(metadata));
     }
 }

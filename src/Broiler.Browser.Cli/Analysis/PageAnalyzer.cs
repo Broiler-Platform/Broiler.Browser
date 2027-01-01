@@ -396,14 +396,12 @@ internal sealed class PageAnalyzer
             Completed = false,
             Files = Files().Where(f => File.Exists(Path.Combine(output, f.Path)) || Directory.Exists(Path.Combine(output, f.Path))).ToArray(),
         };
-        AnalysisJson.Write(Path.Combine(output, "checkpoint-before-window.json"), new
-        {
-            Stage = "Before window comparison; the run is incomplete. Final report files may not exist yet.",
-            Report = checkpoint,
-            Network = checkpointRequests,
-            BridgePhases = _bridgePhases?.Snapshot(),
-            Resources = bundle.Resources(),
-        });
+        AnalysisJson.Write(Path.Combine(output, "checkpoint-before-window.json"), new AnalysisCheckpoint(
+            "Before window comparison; the run is incomplete. Final report files may not exist yet.",
+            checkpoint,
+            checkpointRequests,
+            _bridgePhases?.Snapshot(),
+            bundle.Resources()));
 
         state.Window = _phases.Run(
             "window",
