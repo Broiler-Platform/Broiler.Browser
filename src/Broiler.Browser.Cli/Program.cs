@@ -841,7 +841,7 @@ public class Program
         Console.WriteLine("                         are drained between them, so an expression that starts the page's");
         Console.WriteLine("                         work has settled before the next one reads what it produced");
         Console.WriteLine("  --evaluate-html-output <FILE>  Also write the post-script DOM as HTML to FILE");
-        Console.WriteLine("  --analyze <URL>        Load, run and render the page on Broiler.JS (never the VM profile) and");
+        Console.WriteLine("  --analyze <URL>        Load, run and render the page and");
         Console.WriteLine("                         write an analysis of it into --output-dir: report.html/.md/.json with");
         Console.WriteLine("                         ranked findings; screenshots with and without scripts, full page and");
         Console.WriteLine("                         with layout boxes outlined; every document, script, stylesheet, image");

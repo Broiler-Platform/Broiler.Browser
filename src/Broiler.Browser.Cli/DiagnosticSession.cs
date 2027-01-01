@@ -213,6 +213,18 @@ internal sealed class DiagnosticSession : IDisposable
         {
             var isConsole = entry.Context.StartsWith("console.", StringComparison.Ordinal);
             var isFailure = entry.Category == LogCategory.JavaScript && entry.Level >= LogLevel.Warning;
+            if (ExceptionText.Place(entry.Exception) is { Length: > 0 } place)
+            {
+                entry = new RenderLogEntry
+                {
+                    Timestamp = entry.Timestamp,
+                    Category = entry.Category,
+                    Level = entry.Level,
+                    Context = entry.Context,
+                    Message = entry.Message + place,
+                    Exception = entry.Exception,
+                };
+            }
 
             lock (_sync)
             {
@@ -650,6 +662,8 @@ internal sealed class DiagnosticSession : IDisposable
         summary.AppendLine("| --- | --- |");
         summary.Append("| JavaScript failures | ").Append(groups.Sum(static g => g.Count)).AppendLine(" |");
         summary.Append("| Distinct failures | ").Append(groups.Count).AppendLine(" |");
+        if (!UnhandledRejections.AreKnown)
+            summary.Append("| Unhandled promise rejections | not known: ").Append(JavaScriptEngine.Name).AppendLine(" does not report them |");
         summary.Append("| Resources recorded | ").Append(resources.Count).AppendLine(" |");
         summary.Append("| Resources that failed | ").Append(resources.Count(static r => r.Error is not null)).AppendLine(" |");
         summary.Append("| Exceptions (first-chance included) | ").Append(exceptions.Sum(static e => e.Count)).AppendLine(" |");

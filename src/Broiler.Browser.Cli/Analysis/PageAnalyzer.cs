@@ -18,7 +18,7 @@ namespace Broiler.Cli.Analysis;
 using DateTime = System.DateTime;
 
 /// <summary>
-/// <c>--analyze</c>: loads one page the way a capture does, runs it on Broiler.JS, renders it, and
+/// <c>--analyze</c>: loads one page the way a capture does, runs its scripts, renders it, and
 /// writes everything the run produced and everything the analysis concluded into one directory.
 /// </summary>
 /// <remarks>
@@ -30,10 +30,9 @@ using DateTime = System.DateTime;
 /// page of the report.
 /// </para>
 /// <para>
-/// <b>Broiler.JS, always.</b> The capture commands run a page on the engine the build configuration
-/// picks, which under <c>Debug-VM</c>/<c>Release-VM</c> puts the Broiler.VM JavaScript profile in front
-/// of Broiler.JS. The analysis composes Broiler.JS directly (<see cref="HeadlessBrowserOptions.BroilerJsOnly"/>)
-/// in every configuration, so its findings are about one engine, and the report names it.
+/// <b>On the engine the window has.</b> The build configuration picks it (<c>BrowserApp.NewScriptEngine</c>),
+/// Broiler.VM under <c>Debug-VM</c>/<c>Release-VM</c> and Broiler.JS otherwise, and the report names it with its
+/// version. Two analyses of one page, from a build of either kind, tell a fault of an engine from one of the page.
 /// </para>
 /// <para>
 /// <b>Every phase can fail on its own.</b> The pages worth analysing are the ones that break things,
@@ -42,8 +41,8 @@ using DateTime = System.DateTime;
 /// and its logs. Only a document that could not be fetched at all ends the analysis early.
 /// </para>
 /// <para>
-/// <b>A watchdog bounds the whole run.</b> Nothing below the command line bounds a script that loops or
-/// a layout that does not terminate. When the watchdog fires it writes what is known — the phase that
+/// <b>A watchdog bounds the whole run.</b> Nothing below the command line limits the time that a script or
+/// a layout takes. When the watchdog fires it writes what is known — the phase that
 /// was running, the requests still open, the last exceptions — disposes the bundle so every log and
 /// manifest is complete up to that moment, and ends the process with exit code 3.
 /// </para>
@@ -118,7 +117,7 @@ internal sealed class PageAnalyzer
         var previousTurnTrace = EnableJavaScriptTurnTrace();
         _console.Line($"analyzing {_options.Url}");
         _console.Line($"output    {output}");
-        _console.Line($"engine    Broiler.JS, viewport {_options.Width}×{_options.Height}");
+        _console.Line($"engine    {JavaScriptEngine.Name}, viewport {_options.Width}×{_options.Height}");
 
         var bundle = DiagnosticSession.Start(new DiagnosticOptions
         {
@@ -237,7 +236,6 @@ internal sealed class PageAnalyzer
             new HeadlessBrowserOptions
             {
                 WrapNetwork = network.Wrap,
-                BroilerJsOnly = true,
                 Profiler = profiler,
                 WrapLayoutView = layouts.Wrap,
                 Viewport = () => new Size(_options.Width, _options.Height),
@@ -274,7 +272,8 @@ internal sealed class PageAnalyzer
         using var scripted = _phases.Run(
             "scripts",
             () => browser.Start(page),
-            static s => s.RanScripts ? "the page's scripts ran and its load event fired" : "the page has no scripts");
+            static s => s.ScriptsStopped ? "the engine stopped the page's scripts: one of them did not end"
+                : s.RanScripts ? "the page's scripts ran and its load event fired" : "the page has no scripts");
 
         string? afterScripts = null;
         if (scripted is not null)
@@ -282,7 +281,9 @@ internal sealed class PageAnalyzer
             _phases.Run(
                 "settle",
                 () => scripted.Settle(),
-                () => scripted.AsyncDrainLimitExhausted
+                () => scripted.ScriptsStopped
+                    ? "over: the engine stopped the page's scripts"
+                    : scripted.AsyncDrainLimitExhausted
                     ? "stopped at the iteration budget with work still due"
                     : scripted.HasPendingWork ? "settled; timers remain queued beyond the load window" : "settled");
 
@@ -462,14 +463,17 @@ internal sealed class PageAnalyzer
             Failures = failures.Length,
             DistinctFailures = JsErrorDigest.Group(messages, [.. failures.Select(static e => e.Context)]),
             MissingApis = JsErrorDigest.MissingApis(messages),
-            UnhandledRejections = failures.Count(static e => e.Context == "CaptureService.UnhandledRejection"),
+            UnhandledRejections = UnhandledRejections.AreKnown
+                ? failures.Count(static e => e.Context == "CaptureService.UnhandledRejection")
+                : null,
             Console = entries
                 .Where(static e => e.Context.StartsWith("console.", StringComparison.Ordinal))
                 .GroupBy(static e => e.Context)
                 .ToDictionary(static g => g.Key, static g => g.Count()),
             JavaScriptExceptions = bundle.Exceptions?.Signatures()
-                .Where(static s => s.Type.StartsWith("Broiler.JavaScript", StringComparison.Ordinal))
+                .Where(static s => JavaScriptEngine.IsThrownInJavaScript(s.Type))
                 .Sum(static s => (long)s.Count) ?? 0,
+            ScriptsStopped = scripted.ScriptsStopped,
             SettleExhausted = scripted.AsyncDrainLimitExhausted,
             PendingWorkAfterSettle = scripted.HasPendingWork,
             GeometryLayouts = queries.Count(static q => q.Ms >= LayoutQueryThresholdMs),
@@ -742,7 +746,7 @@ internal sealed class PageAnalyzer
             var open = network.Snapshot().Where(static r => r.Status is null && r.Error is null).ToArray();
             var text = new StringBuilder()
                 .AppendLine("# The analysis did not finish").AppendLine()
-                .AppendLine($"It was {message}. Nothing below the command line bounds a script that loops or a layout that does not end, so the watchdog did.").AppendLine()
+                .AppendLine($"It was {message}. Nothing below the command line limits the time that a script or a layout takes, so the watchdog did.").AppendLine()
                 .AppendLine("## Phases so far").AppendLine();
             foreach (var phase in _phases.Snapshot())
                 text.AppendLine($"- {phase.Name}: {phase.Outcome} after {phase.DurationMs:0} ms{(phase.Error is null ? string.Empty : " — " + phase.Error)}");

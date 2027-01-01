@@ -92,10 +92,10 @@ internal static class MarkdownReport
         Row(md, "Engine", js.Engine);
         Row(md, "Scripts", $"{js.ClassicScripts} classic, {js.DeferredScripts} deferred, {js.ModuleRoots} module root(s)");
         Row(md, "Failures", $"{js.Failures} ({js.DistinctFailures.Count} distinct)");
-        Row(md, "Unhandled rejections", js.UnhandledRejections.ToString(CultureInfo.InvariantCulture));
-        Row(md, "Exceptions thrown inside JavaScript", $"{js.JavaScriptExceptions} (caught ones included)");
+        Row(md, "Unhandled rejections", js.UnhandledRejections?.ToString(CultureInfo.InvariantCulture) ?? $"not known: {js.Engine} does not report them");
+        Row(md, "Exceptions thrown inside JavaScript", $"{js.JavaScriptExceptions} ({JavaScriptEngine.ExceptionsSeen})");
         Row(md, "Console", js.Console.Count == 0 ? "silent" : string.Join(", ", js.Console.Select(static c => $"{c.Key} ×{c.Value}")));
-        Row(md, "Load window", js.SettleExhausted ? "did not settle (iteration budget spent)" : js.PendingWorkAfterSettle ? "settled; timers still queued beyond it" : "settled");
+        Row(md, "Load window", js.ScriptsStopped ? "over: the engine stopped the page's scripts, one of which did not end" : js.SettleExhausted ? "did not settle (iteration budget spent)" : js.PendingWorkAfterSettle ? "settled; timers still queued beyond it" : "settled");
         Row(md, "Navigation not followed", js.NavigationNotFollowed ?? "none");
         Row(md, "Layouts caused by geometry questions", string.Create(CultureInfo.InvariantCulture,
             $"{js.GeometryLayouts} of {js.GeometryRequests} request(s), {js.GeometryLayoutMs:0} ms in total, slowest {js.SlowestGeometryLayoutMs:0} ms"));

@@ -1,7 +1,12 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Broiler.Cli.Analysis;
+#if BROILER_VM_JS
+using Broiler.JSeal;
+#else
+using Broiler.JavaScript.Engine;
 using Broiler.JavaScript.Runtime;
+#endif
 
 namespace Broiler.Cli.Tests;
 
@@ -103,8 +108,12 @@ public sealed class ExceptionRecorderTests : IDisposable
     [Fact(Timeout = 600000)]
     public void A_JavaScript_Exceptions_Message_Is_Read_Without_Rendering_It()
     {
-        using var context = new Broiler.JavaScript.Engine.JSContext();
+#if BROILER_VM_JS
+        var exception = new JsEngineException("js-marker-message");
+#else
+        using var context = new JSContext();
         var exception = new JSException("js-marker-message");
+#endif
 
         Assert.True(ExceptionText.IsJavaScriptException(exception.GetType()));
         Assert.Equal("js-marker-message", ExceptionText.SafeMessage(exception));
@@ -182,11 +191,16 @@ public sealed class ExceptionRecorderTests : IDisposable
     [Fact(Timeout = 600000)]
     public void An_Aggregates_Message_Is_Put_Together_From_Its_Inner_Exceptions_Safe_Messages()
     {
-        using var context = new Broiler.JavaScript.Engine.JSContext();
-        var aggregate = new AggregateException(new JSException("js-inner-marker"), new FormatException("format-marker"));
+#if BROILER_VM_JS
+        var exception = new JsEngineException("js-inner-marker");
+#else
+        using var context = new JSContext();
+        var exception = new JSException("js-inner-marker");
+#endif
+        var aggregate = new AggregateException(exception, new FormatException("format-marker"));
 
         Assert.Equal(
-            "2 error(s) occurred: JSException: js-inner-marker | FormatException: format-marker",
+            $"2 error(s) occurred: {exception.GetType().Name}: js-inner-marker | FormatException: format-marker",
             ExceptionText.SafeMessage(aggregate));
     }
 
@@ -205,6 +219,59 @@ public sealed class ExceptionRecorderTests : IDisposable
         catch (InvalidOperationException)
         {
             return depth;
+        }
+    }
+
+    /// <summary>Where it was thrown is the method, and the component that one's namespace, however deep the type is nested.</summary>
+    [Fact(Timeout = 600000)]
+    public void An_Exception_Is_Filed_Under_The_Method_That_Threw_It()
+    {
+        using var recorder = ExceptionRecorder.Start(LogPath, JsonPath, static () => "site-phase");
+
+        ThrowAndCatch(new InvalidOperationException("site-marker"));
+        Nested<int>.ThrowAndCatch(new InvalidOperationException("nested-site-marker"));
+
+        var sites = recorder.Signatures().ToDictionary(static s => s.FirstMessage, static s => (s.Site, s.Component));
+        Assert.Equal(("Broiler.Cli.Tests.ExceptionRecorderTests.ThrowAndCatch", "Broiler.Cli"), sites["site-marker"]);
+        Assert.Equal(("Broiler.Cli.Tests.ExceptionRecorderTests+Nested`1.ThrowAndCatch", "Broiler.Cli"), sites["nested-site-marker"]);
+    }
+
+    /// <summary>
+    /// What a failed task that nobody asked brings is a sum of its exceptions, which nobody threw. It comes from the collector's
+    /// thread, and nothing there is to be taken for its throw site.
+    /// </summary>
+    [Fact(Timeout = 600000)]
+    public void A_Failed_Task_Nobody_Asked_Is_Recorded_Without_A_Throw_Site()
+    {
+        using (ExceptionRecorder.Start(LogPath, JsonPath, static () => "task-phase"))
+            FailWithoutBeingAsked();
+
+        using var json = JsonDocument.Parse(File.ReadAllText(JsonPath));
+        var signature = Assert.Single(
+            json.RootElement.GetProperty("signatures").EnumerateArray(),
+            static s => s.GetProperty("message").GetString()!.Contains("unasked-marker", StringComparison.Ordinal) &&
+                s.GetProperty("kind").GetString() == "unobserved-task");
+        Assert.Equal("(unknown site)", signature.GetProperty("site").GetString());
+        Assert.Equal("System", signature.GetProperty("component").GetString());
+    }
+
+    // In a method of its own, so that nothing of the test's keeps the task alive when the recorder collects.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void FailWithoutBeingAsked() =>
+        new TaskCompletionSource().SetException(new InvalidOperationException("unasked-marker"));
+
+    private static class Nested<T>
+    {
+        public static void ThrowAndCatch(Exception exception)
+        {
+            try
+            {
+                throw exception;
+            }
+            catch (Exception)
+            {
+                // Caught on purpose, in a type inside another.
+            }
         }
     }
 

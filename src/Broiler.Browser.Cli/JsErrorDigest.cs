@@ -172,11 +172,11 @@ internal static partial class JsErrorDigest
     private static partial Regex MissingPropertyPattern();
 
     /// <summary>
-    /// <c>Cannot read properties of undefined (reading 'foo')</c> — the spelling
-    /// <c>JSValue.GetValue</c> raises, and the one other engines use, so a log can hold both.
+    /// <c>Cannot read properties of undefined (reading 'foo')</c> and the <c>set</c>/<c>setting</c> spelling — what
+    /// <c>JSValue.GetValue</c> raises, and the one Broiler.VM and other engines use, so a log can hold both.
     /// </summary>
     [GeneratedRegex(
-        @"Cannot read propert(?:y|ies) of \w+ \(reading '(?<name>[^']+)'\)",
+        @"Cannot (?:read|set) propert(?:y|ies) of \w+ \((?:reading|setting) '(?<name>[^']+)'\)",
         RegexOptions.CultureInvariant)]
     private static partial Regex ReadPropertiesOfPattern();
 }

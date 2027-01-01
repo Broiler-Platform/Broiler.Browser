@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 
 namespace Broiler.Cli.Analysis;
 
@@ -44,7 +45,6 @@ internal sealed record AnalysisEnvironment(
     /// <summary>Reads the environment of this process.</summary>
     public static AnalysisEnvironment Capture()
     {
-        var engine = typeof(Broiler.JavaScript.Engine.JSContext).Assembly;
         var components = AppDomain.CurrentDomain.GetAssemblies()
             .Where(static a => a.GetName().Name is { } name && name.StartsWith("Broiler.", StringComparison.Ordinal))
             .GroupBy(static a => a.GetName().Name!, StringComparer.Ordinal)
@@ -52,8 +52,8 @@ internal sealed record AnalysisEnvironment(
             .ToDictionary(static g => g.Key, static g => VersionOf(g.First()), StringComparer.Ordinal);
 
         return new AnalysisEnvironment(
-            "Broiler.JS",
-            VersionOf(engine),
+            JavaScriptEngine.Name,
+            VersionOf(JavaScriptEngine.Assembly),
             RuntimeInformation.FrameworkDescription,
             RuntimeInformation.OSDescription,
             RuntimeInformation.ProcessArchitecture.ToString(),
@@ -91,7 +91,7 @@ internal sealed record AnalysisCheckpoint(
 /// <summary>What the page's scripts did.</summary>
 internal sealed record ScriptingSummary
 {
-    public string Engine { get; init; } = "Broiler.JS";
+    public string Engine { get; init; } = JavaScriptEngine.Name;
     public int ClassicScripts { get; init; }
     public int DeferredScripts { get; init; }
     public int ModuleRoots { get; init; }
@@ -99,9 +99,19 @@ internal sealed record ScriptingSummary
     public int Failures { get; init; }
     public IReadOnlyList<JsErrorGroup> DistinctFailures { get; init; } = [];
     public IReadOnlyList<MissingApi> MissingApis { get; init; } = [];
-    public int UnhandledRejections { get; init; }
+
+    /// <summary>How many promise rejections nobody handled, or null for an engine that does not say.</summary>
+    public int? UnhandledRejections { get; init; }
+
     public IReadOnlyDictionary<string, int> Console { get; init; } = new Dictionary<string, int>();
+
+    /// <summary>The exceptions seen of the engine (<see cref="JavaScriptEngine.ExceptionsSeen"/>).</summary>
     public long JavaScriptExceptions { get; init; }
+
+    /// <summary>Whether the engine stopped the page's scripts, one of which did not end. Written only when it did.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ScriptsStopped { get; init; }
+
     public bool SettleExhausted { get; init; }
     public bool PendingWorkAfterSettle { get; init; }
     public string? NavigationNotFollowed { get; init; }
@@ -453,7 +463,7 @@ internal static class Triage
             if (scripting.JavaScriptExceptions > 0)
             {
                 findings.Add(new(FindingSeverity.Info, "JavaScript", $"{scripting.JavaScriptExceptions} exception(s) were thrown inside JavaScript",
-                    "including those the page caught itself — a caught exception in feature detection is how a page quietly takes its fallback path",
+                    $"{JavaScriptEngine.ExceptionsSeen} — a caught exception in feature detection is how a page quietly takes its fallback path",
                     "exceptions.log"));
             }
 
@@ -461,6 +471,13 @@ internal static class Triage
             {
                 findings.Add(new(FindingSeverity.Info, "JavaScript", $"{scripting.LongTurns.Count} long turn(s) or idle gap(s) in the script bridge's turn trace",
                     $"first: {AnalysisConsole.OneLine(scripting.LongTurns[0], 200)}", "report.md#javascript"));
+            }
+
+            if (scripting.ScriptsStopped)
+            {
+                findings.Add(new(FindingSeverity.Error, "JavaScript", "The engine stopped the page's scripts",
+                    "a script did not come to an end; the page is shown as it was then, and none of its scripts ran after that",
+                    "javascript-errors.log"));
             }
 
             if (scripting.SettleExhausted)
@@ -683,7 +700,7 @@ internal static class Triage
 
         if (report.Exceptions is { Total: > 0 } exceptions)
         {
-            var hostSide = exceptions.Top.Where(static e => !e.Type.StartsWith("Broiler.JavaScript", StringComparison.Ordinal)).ToArray();
+            var hostSide = exceptions.Top.Where(static e => !JavaScriptEngine.Throws(e.Type)).ToArray();
             if (hostSide.Length > 0)
             {
                 var first = hostSide[0];

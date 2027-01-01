@@ -61,4 +61,17 @@ public sealed class CaptureDiagnosticsTests : IDisposable
         // The failure names the script by the label its archived source is filed under.
         Assert.Contains("inline-0", await File.ReadAllTextAsync(Path.Combine(bundle, "javascript-errors.log")));
     }
+
+    /// <summary>Broiler.JS has the position in its message, and Broiler.VM beside it.</summary>
+    [Fact(Timeout = 600000)]
+    public async Task A_Script_That_Is_Not_One_Is_Logged_With_The_Place_Where()
+    {
+        var url = _pages.Write("page.html", "<!DOCTYPE html><html><body><script>let a = 1;\nlet b = ;</script></body></html>");
+        var bundle = _pages.Output("bundle");
+
+        using (DiagnosticSession.Start(Program.ResolveDiagnosticOptions(bundle, null)))
+            await new CaptureService().CaptureAsync(new CaptureOptions { Url = url, OutputPath = _pages.Output("out.html") });
+
+        Assert.Matches("at 2, 9|line 2, column 9", await File.ReadAllTextAsync(Path.Combine(bundle, "javascript-errors.log")));
+    }
 }
