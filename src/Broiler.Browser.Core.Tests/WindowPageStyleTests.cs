@@ -23,7 +23,7 @@ public class WindowPageStyleTests
     // An important declaration is stronger than an animation.
     [InlineData(true, "#b { transform: none !important; animation: k 1s forwards } @keyframes k { to { transform: translateX(400px) } }")]
     // A keyword counts in any case.
-    [InlineData(false, "#b { display: NONE }")]
+    [InlineData(false, "#b { float: RIGHT }")]
     [InlineData(false, "#b { position: ABSOLUTE; left: 200px }")]
     public void A_Box_Is_Seen_As_In_Chromium(bool isThere, string style, string script = "")
     {
