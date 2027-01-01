@@ -30,7 +30,7 @@ internal sealed record HotSpot(string Frame, int Samples, IReadOnlyList<string> 
 /// <para>
 /// <b>Off unless asked for, and optional when asked.</b> It starts a process against this one, which a
 /// run should not do unannounced. When the tool is not installed the analysis says how to install it
-/// and runs without samples.
+/// and runs without samples. So it does in a program that Native AOT compiled, which has no diagnostics port.
 /// </para>
 /// </remarks>
 internal sealed class StackSampler : IDisposable
@@ -74,11 +74,23 @@ internal sealed class StackSampler : IDisposable
     }
 
     /// <summary>
+    /// Whether <c>dotnet-stack</c> can read this process. What starts a program on the .NET runtime hands it the list of its
+    /// assemblies. One that Native AOT compiled has neither the list nor the runtime.
+    /// </summary>
+    public static bool CanRead => AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is not null;
+
+    /// <summary>
     /// Starts sampling, or returns null — and says why on the console — when <c>dotnet-stack</c> cannot
-    /// be found.
+    /// be found, or cannot read this process.
     /// </summary>
     public static StackSampler? Start(string outputPath, PhaseClock phases, AnalysisConsole console, TimeSpan after, TimeSpan every)
     {
+        if (!CanRead)
+        {
+            console.Line("stacks    dotnet-stack cannot read a program compiled by Native AOT, so no stacks are sampled; use a build that is not published");
+            return null;
+        }
+
         if (FindTool() is not { } tool)
         {
             console.Line("stacks    dotnet-stack was not found, so no stacks are sampled; install it with: dotnet tool install -g dotnet-stack");

@@ -20,8 +20,11 @@
     <RuntimeIdentifier Condition="'$(Configuration)' == 'Debug-Windows' Or '$(Configuration)' == 'Release-Windows'">win-x64</RuntimeIdentifier>
   </PropertyGroup>
 
+  <!-- Native AOT for a release publish on Broiler.VM. -->
+  <Import Project="..\..\eng\Broiler.NativeAot.props" />
+
   <!--
-    Startup and steady-state speed. A release publish for a runtime (Release-Windows, or any
+    Startup and steady-state speed on Broiler.JS. A release publish for a runtime (Release-Windows, or any
     Release with a runtime identifier) is ReadyToRun: precompiled, so the process starts on native
     code instead of JIT-compiling everything it touches. Measured on the offscreen head with a
     script-driven page: 1.46 s instead of 2.11 s to finish, first render 62 ms instead of 273 ms,
@@ -31,7 +34,7 @@
     .github/workflows/release.yml).
   -->
   <PropertyGroup>
-    <PublishReadyToRun Condition="('$(Configuration)' == 'Release' Or '$(BroilerBaseConfiguration)' == 'Release') And '$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
+    <PublishReadyToRun Condition="('$(Configuration)' == 'Release' Or '$(BroilerBaseConfiguration)' == 'Release') And '$(RuntimeIdentifier)' != '' And '$(PublishAot)' != 'true'">true</PublishReadyToRun>
     <TieredCompilation>true</TieredCompilation>
     <TieredPGO>true</TieredPGO>
   </PropertyGroup>

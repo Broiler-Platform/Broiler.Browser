@@ -12,6 +12,9 @@
     <StackReserveSize>8388608</StackReserveSize>
   </PropertyGroup>
 
+  <!-- Native AOT for a release publish on Broiler.VM. -->
+  <Import Project="..\..\eng\Broiler.NativeAot.props" />
+
   <!--
     THE ASSEMBLY KEEPS THE NAME IT HAD IN THE BROILER REPOSITORY, AND NOT FOR NOSTALGIA.
 

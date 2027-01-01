@@ -1,0 +1,30 @@
+<Project>
+
+  <!--
+    NATIVE AOT FOR THE DESKTOP PROGRAMS IN Release-VM.
+
+    `dotnet publish -c Release-VM` of the Windows head, the Linux head or the command line compiles the whole
+    application to machine code: one executable, beside which there are only files for a debugger, and no .NET to
+    install. It makes no code with a JIT when it runs, and a page's scripts need none: Broiler.VM turns them into
+    machine code itself.
+
+    NOT IN THE OTHER CONFIGURATIONS. They have Broiler.JS, which builds its objects by reflecting over members that
+    the compiler takes away, and an application with it does not get as far as Main (docs/vm-javascript-profile.md).
+
+    A build that is not published runs on the JIT as ever, with the switches of a compiled one (no reflection for
+    JSON, for instance), so that what fails in the program also fails when the build runs. `-p:PublishAot=false`
+    builds and publishes without any of it.
+
+    Each of the three projects imports this before its ReadyToRun settings, which are for a publish with a JIT. It
+    cannot come from Directory.Build.props: the libraries and the tests are no programs, and Android's is compiled
+    by Mono.
+  -->
+  <PropertyGroup Condition="'$(BroilerJavaScriptEngine)' == 'Vm' And ('$(Configuration)' == 'Release' Or '$(BroilerBaseConfiguration)' == 'Release')">
+    <PublishAot Condition="'$(PublishAot)' == ''">true</PublishAot>
+    <!-- A warning says that something may be missing when the program runs. There is none today. -->
+    <IlcTreatWarningsAsErrors>true</IlcTreatWarningsAsErrors>
+    <!-- On Windows a thread has the stack its executable says, which is 1.5 MB unless this does. -->
+    <IlcDefaultStackSize>8388608</IlcDefaultStackSize>
+  </PropertyGroup>
+
+</Project>

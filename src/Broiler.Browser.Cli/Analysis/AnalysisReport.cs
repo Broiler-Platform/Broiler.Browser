@@ -327,7 +327,9 @@ internal static class Triage
                 string.Create(CultureInfo.InvariantCulture, $"The {phase.Name} phase took {phase.DurationMs / 1000:0.#} s"),
                 hot is not null
                     ? $"most sampled in {hot.Frame} ({hot.Samples} sample(s))"
-                    : "run again with --sample-stacks to see where the time goes",
+                    : StackSampler.CanRead
+                        ? "run again with --sample-stacks to see where the time goes"
+                        : "run it again with --sample-stacks, in a build that Native AOT has not compiled, to see where the time goes",
                 hot is not null ? "slow-phase-stacks.txt" : "report.md#phases"));
         }
 

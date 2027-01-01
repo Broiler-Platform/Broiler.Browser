@@ -35,6 +35,10 @@ public class Program
         Broiler.Graphics.Imaging.BImageCodecs.Use(
             new Broiler.Media.MediaCodecCatalog(Broiler.Media.Image.Managed.ManagedImageCodecs.CreateCodecs()));
 
+        // And what Broiler.HTML.Image draws with. Unasked, it finds that only by loading an assembly by its name, and it does not
+        // do so under the settings of a program for Native AOT, which a build of one has too (eng/Broiler.NativeAot.props).
+        Broiler.HTML.Graphics.HtmlGraphicsRuntime.EnsureInitialized();
+
         // Repeatable inputs: one is the single-input path this CLI has always had, more than
         // one is a batch. Accumulating rather than overwriting is what makes `--url a --url b`
         // mean both instead of only the last.
@@ -856,7 +860,8 @@ public class Program
         Console.WriteLine("                         and exception as it happens, not only each phase");
         Console.WriteLine("  --sample-stacks        With --analyze, take the process's stacks with dotnet-stack while a");
         Console.WriteLine("                         phase runs longer than 5 s, and rank the Broiler methods it was in");
-        Console.WriteLine("                         (dotnet tool install -g dotnet-stack)");
+        Console.WriteLine("                         (dotnet tool install -g dotnet-stack); not in a program that");
+        Console.WriteLine("                         Native AOT compiled");
         Console.WriteLine("  --no-window            With --analyze, do not show the page in the browser window as well,");
         Console.WriteLine("                         which loads and runs it a second time");
         Console.WriteLine("  --submit-form <INDEX>  With --analyze, submit a zero-based form from the fetched page first,");
