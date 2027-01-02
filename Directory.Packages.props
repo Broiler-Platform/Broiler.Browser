@@ -7,7 +7,7 @@
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <BroilerHtmlVersion>0.1.0-preview.30</BroilerHtmlVersion>
-    <BroilerHtmlBridgeVersion>0.1.0-preview.35</BroilerHtmlBridgeVersion>
+    <BroilerHtmlBridgeVersion>0.1.0-preview.36</BroilerHtmlBridgeVersion>
     <BroilerUiVersion>0.1.0-preview.24</BroilerUiVersion>
     <BroilerInputVersion>0.1.0-preview.7</BroilerInputVersion>
     <BroilerGraphicsVersion>0.1.0-preview.14</BroilerGraphicsVersion>
@@ -33,9 +33,8 @@
     <PackageVersion Include="Broiler.HtmlBridge.Scripting.Vm" Version="$(BroilerHtmlBridgeVersion)" />
     <PackageVersion Include="Broiler.CSS.Dom" Version="0.1.0-preview.31" />
     <PackageVersion Include="Broiler.Dom.Html" Version="0.1.0-preview.21" />
-    <!-- The JavaScript parser that both engines have, in the version each of them was built with. -->
-    <PackageVersion Include="Broiler.ECMAScript.Frontend" Version="0.1.0-preview.14" Condition="'$(BroilerJavaScriptEngine)' != 'Vm'" />
-    <PackageVersion Include="Broiler.ECMAScript.Frontend" Version="0.1.0-preview.16" Condition="'$(BroilerJavaScriptEngine)' == 'Vm'" />
+    <!-- The JavaScript parser that both engines have, in the version they were built with. -->
+    <PackageVersion Include="Broiler.ECMAScript.Frontend" Version="0.1.0-preview.18" />
     <PackageVersion Include="Broiler.Layout" Version="0.1.0-preview.39" />
     <PackageVersion Include="Broiler.Net" Version="0.1.0-preview.4" />
     <PackageVersion Include="Broiler.Hosting.Windows" Version="0.1.0-preview.18" />
