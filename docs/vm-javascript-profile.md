@@ -49,8 +49,8 @@ a page gets a realm that cannot compile text, as on Broiler.JS.
 
 For pages:
 
-- **Local time is UTC and the default language is US English**, whatever the computer is set to. A page that shows the time
-  of day shows it in UTC. The engine takes neither from its host yet. Broiler.JS uses those of the computer.
+- **The default language is US English**, whatever the computer is set to: the engine does not take it from its host yet.
+  Broiler.JS uses the computer's. The time zone is the computer's on both.
 - **`Intl` knows English and German.** Every other language is formatted as US English. Regions are not told apart:
   `en-GB` is formatted as `en-US`, and `de-CH` as `de-DE`.
 - **`Date.parse` and `new Date(text)` take fewer forms.** They read `2020-01-02`, `2020-01-02T10:20:30`, `Jan 2, 2020`
@@ -68,8 +68,8 @@ For whoever reads a report of the command line:
 - **Most exceptions that a page throws and catches itself are missing** from `exceptions.log`, as they are no .NET
   exceptions here. Those of the engine and of the DOM are there, caught or not.
 - **Errors are worded differently.** A message begins with the error's name, `ReferenceError: x is not defined`, which
-  Broiler.JS leaves out. Of a classic script with a syntax error it says where that is and not what, `is not a program this
-  profile admits (line 2, column 9)`; of a module it says both. An error that the DOM raised and nothing caught is only `an
+  Broiler.JS leaves out. Of a script with a syntax error it says what is wrong and where in the engine's words, `is not a
+  program this profile admits: 2101:UnexpectedToken at 2:15: …`. An error that the DOM raised and nothing caught is only `an
   exception the host raised`, and `exceptions.log` has its text.
 
 ## Native AOT
