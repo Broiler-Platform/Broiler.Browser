@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using Broiler.Dom.Html;
 using Broiler.Graphics.Color;
+using Broiler.Graphics.Rendering;
 using Broiler.HTML.Core.Entities;
 using Broiler.HTML.Image;
 using Broiler.Layout;
@@ -121,6 +122,7 @@ internal static class RenderProbe
     /// <param name="outlineBoxes">Whether to write the viewport image with its layout boxes outlined.</param>
     /// <param name="elementGeometry">Whether to lay the document out again by element, to attribute findings.</param>
     /// <param name="maxFullPageHeight">The full-page image's height limit.</param>
+    /// <param name="canvases">What the canvases in <paramref name="html"/> show, by the numbers that it has for them.</param>
     public static RenderResult Render(
         string html,
         string baseUrl,
@@ -133,7 +135,8 @@ internal static class RenderProbe
         bool fullPage,
         bool outlineBoxes,
         bool elementGeometry,
-        int maxFullPageHeight = DefaultMaxFullPageHeight)
+        int maxFullPageHeight = DefaultMaxFullPageHeight,
+        IReadOnlyDictionary<ulong, ILiveSurface>? canvases = null)
     {
         var result = new RenderResult { Width = width, Height = height };
         var clock = Stopwatch.StartNew();
@@ -153,6 +156,7 @@ internal static class RenderProbe
             DocumentContext = document,
             Location = new PointF(0, 0),
             MaxSize = new SizeF(width, height),
+            CanvasSurfaces = canvases,
         };
 
         // Subscribed before the parse: the parse is what loads the linked stylesheets and the fonts.
@@ -180,7 +184,7 @@ internal static class RenderProbe
 
         container.PerformPaint(viewport, clip);
         result.Fragments = container.LatestFragmentTree;
-        result.EmbeddedDocuments = CompositeEmbeddedDocuments(result.Fragments, viewport);
+        result.EmbeddedDocuments = CompositeEmbeddedDocuments(result.Fragments, viewport, canvases);
         since = Mark("paint", since);
 
         result.ContentSize = container.ActualSize;
@@ -220,7 +224,7 @@ internal static class RenderProbe
             full.Clear(backdrop);
             container.PerformLayout(full, fullClip);
             container.PerformPaint(full, fullClip);
-            CompositeEmbeddedDocuments(container.LatestFragmentTree, full);
+            CompositeEmbeddedDocuments(container.LatestFragmentTree, full, canvases);
 
             result.FullPageImage = imagePrefix + "-full.png";
             full.Save(Path.Combine(outputDirectory, result.FullPageImage), ImageEncodeFormat.Png);
@@ -362,7 +366,7 @@ internal static class RenderProbe
     /// Broiler.Layout, so here every frame gets the transparent canvas a matching scheme gets — which
     /// is every frame that does not set <c>color-scheme</c> itself.
     /// </remarks>
-    private static int CompositeEmbeddedDocuments(Fragment? fragment, BBitmap target)
+    private static int CompositeEmbeddedDocuments(Fragment? fragment, BBitmap target, IReadOnlyDictionary<ulong, ILiveSurface>? canvases)
     {
         if (fragment is null)
             return 0;
@@ -384,14 +388,15 @@ internal static class RenderProbe
                     dw,
                     dh,
                     backgroundColor: TransparentCanvas,
-                    baseUrl: fragment.EmbeddedDocumentBaseUrl);
+                    baseUrl: fragment.EmbeddedDocumentBaseUrl,
+                    canvasSurfaces: canvases);
                 BlitOver(target, sub, dx, dy);
                 count++;
             }
         }
 
         foreach (var child in fragment.Children)
-            count += CompositeEmbeddedDocuments(child, target);
+            count += CompositeEmbeddedDocuments(child, target, canvases);
 
         return count;
     }

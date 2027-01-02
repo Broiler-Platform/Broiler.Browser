@@ -6,6 +6,7 @@ using Broiler.Graphics.Rendering;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Windowing;
 using Broiler.Graphics.Windows;
+using Broiler.HtmlBridge;
 using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Keyboard.Windows;
@@ -35,7 +36,8 @@ internal sealed class BrowserWindow : Direct2DWindow, IWindowsInputHost
 
     /// <param name="initialUrl">The page to open first, or <see langword="null"/> for the welcome page.</param>
     /// <param name="profile">The browsing profile the window loads pages with; the caller owns it.</param>
-    public BrowserWindow(string? initialUrl, BrowserProfile profile)
+    /// <param name="canvasContexts">Where pages get WebGL from, or null for none (<see cref="WebGLSetting"/>); the caller owns it.</param>
+    public BrowserWindow(string? initialUrl, BrowserProfile profile, ICanvasContextProvider? canvasContexts = null)
         : base(new BWindowOptions
         {
             Title = "Broiler Browser",
@@ -53,7 +55,10 @@ internal sealed class BrowserWindow : Direct2DWindow, IWindowsInputHost
             PostToUiThread,
             ReadClipboardText,
             WriteClipboardText);
-        _app = new BrowserApp(_host, () => Renderer, initialUrl, SetAnimationActive, profile) { PrintHost = new WindowsPrintHost() };
+        _app = new BrowserApp(_host, () => Renderer, initialUrl, SetAnimationActive, profile, canvasContexts: canvasContexts)
+        {
+            PrintHost = new WindowsPrintHost(),
+        };
         _inputDispatcher = new WindowsInputMessageDispatcher(this);
         _keyboardProvider = new WindowsKeyboardProvider();
         _mouseProvider = new WindowsMouseProvider();

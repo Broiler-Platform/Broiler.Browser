@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Broiler.Browser.Core.Tests;
 using Broiler.Graphics.Imaging;
 
 namespace Broiler.Cli.Tests;
@@ -77,6 +78,45 @@ public sealed class CommandLineProcessTests : IDisposable
         Assert.True(exitCode == 0, text);
         Assert.Equal((0, 255, 0), PixelOf("images/green.png"));
         Assert.Equal((0, 0, 255), PixelOf("images/blue.png"));
+    }
+
+    /// <summary>
+    /// WebGL is off. Its switch turns it on, for every page of a batch, and says what that means. The program of Native AOT has to
+    /// find the functions of the driver in its own way, which only a process of its own shows.
+    /// </summary>
+    [WebGLFact]
+    public async Task The_Switch_Turns_WebGL_On()
+    {
+        var pages = new[] { "first", "second" }.Select(name => _pages.Write(name + ".html", """
+            <!DOCTYPE html>
+            <html><body style="margin: 0"><canvas width="64" height="48" style="display: block"></canvas><script>
+              var gl = document.querySelector('canvas').getContext('webgl');
+              if (gl) {
+                gl.clearColor(1, 0.4, 0, 1);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+              } else {
+                document.documentElement.style.background = '#00f';
+                document.querySelector('canvas').remove();
+              }
+            </script></body></html>
+            """)).ToArray();
+        string[] arguments =
+            ["--capture-image", pages[0], "--capture-image", pages[1], "--output-dir", _pages.Output("webgl"), "--width", "64", "--height", "48"];
+
+        var (exitCode, text) = await RunAsync(arguments);
+        Assert.True(exitCode == 0, text);
+        Assert.Equal((0, 0, 255), PixelOf("webgl/first.png"));
+
+        (exitCode, text) = await RunAsync([.. arguments, "--webgl"]);
+        Assert.True(exitCode == 0, text);
+        Assert.Equal((255, 102, 0), PixelOf("webgl/first.png"));
+        Assert.Equal((255, 102, 0), PixelOf("webgl/second.png"));
+
+        (exitCode, text) = await RunAsync(
+            "--evaluate-page", pages[0], "--evaluate", "gl.getError() + ' ' + gl.getParameter(gl.RENDERER)", "--output", _pages.Output("webgl.json"), "--webgl");
+        Assert.True(exitCode == 0, text);
+        Assert.Contains("does not conform", text, StringComparison.Ordinal);
+        Assert.Equal("0 Broiler WebGL", Json("webgl.json").GetProperty("evaluations")[0].GetProperty("value").GetString());
     }
 
     [Fact(Timeout = 600000)]

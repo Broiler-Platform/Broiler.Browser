@@ -87,7 +87,7 @@ public sealed class PageAnalysisTests : IDisposable
         var url = _pages.Write("canvas.html", """
             <!doctype html><body style="margin:0"><canvas id="c" width="40" height="40"></canvas><div id="out"></div>
             <script>var c=document.getElementById('c'),x=c.getContext('2d');x.fillStyle='red';x.fillRect(0,0,40,40);
-            document.getElementById('out').textContent=c.hasAttribute('data-broiler-canvas-bitmap');</script>
+            document.getElementById('out').textContent=c.hasAttribute('data-broiler-surface');</script>
             """);
         var (exitCode, directory, report, _) = await AnalyzeAsync(url, window: false, width: 80, height: 80);
         Assert.Equal(PageAnalyzer.Completed, exitCode);

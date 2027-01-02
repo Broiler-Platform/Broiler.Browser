@@ -52,6 +52,18 @@ the page is loaded without it.
 `BrowserApp`'s viewport drives the bounded question for its busy state, its 16 ms animation
 tick, and `StopSession`.
 
+**An animation is a third case.** A page that asks for the next frame in every frame
+(`requestAnimationFrame`) has work due at any moment, and never an end. The settle ran a thousand of its
+frames before anybody saw the page, and the status line said "Rendering..." for good. The window says now
+that it goes on with the animation (`DomBridgeSessionOptions.AnimatesInRealTime`). Then the page is settled
+when for some frames nothing else was due, and it is "Done" while the tick goes on
+(`InteractiveSession.IsOnlyAnimating`).
+
+With the same option, the page's clock is the real one while it animates. Otherwise the clock goes to the
+next timer in every step, because nobody waits for one: a page that shows its frame rate once a second did
+that in every frame, and was laid out for it. The command line captures a page once, and leaves the option
+off.
+
 ## Painting while it settles
 
 `SettleLoadWindow` takes an optional `onIntermediateDocument` callback, invoked after each
@@ -69,6 +81,9 @@ actually shows.
 The callback runs on the settling thread, between batches. It must not run the page's script or
 touch the DOM — read what it is handed and return.
 
+If a batch has only drawn on canvases, the window has the right document already. It gets the word to paint
+it again, and no document (`LoadProgress.PublishFrame`).
+
 ## After the settle
 
 The session goes to the viewport whether or not work is still due: it is the page's scripts, and
@@ -81,14 +96,21 @@ loading, but it is not finished: a click handler, a checkbox drawn by script, re
 
 What keeps that from costing anything is the same bounded question. `StepAnimation` runs only
 while work is due — in the load window, or within the same span after the user's last click,
-which `DispatchPointer` opens — one batch per tick. That path re-parses only when a step actually
-changed the document:
-
-> A callback batch that touched no DOM — a timer that only reads, schedules, or measures —
-> still returns the serialised document, and `google.com` runs many of those.
-
-Re-parsing costs a full parse and layout, so it is compared against the last applied HTML first.
+which `DispatchPointer` opens — one batch per tick. A step returns no document (`RunStep`). The window asks for one only if the
+page may have changed: if its `RenderVersion` has moved, or how far it is scrolled, which boxes placed by
+an anchor follow (`DocumentState`). A timer that only reads, schedules, or measures changes neither, and
+`google.com` runs many of those. Re-parsing costs a full parse and layout, so the document is compared
+against the last applied HTML first.
 When the bounded question goes false, the tick stops; the session stays until the page is left.
+
+**What scripts draw on canvases is not in the document.** It has a number for each canvas, and the session
+has a surface under that number (`InteractiveSession.CanvasSurfaces`) that always shows the newest picture.
+The window's render list draws the surface. So an animation on a canvas costs its scripts and a frame of the
+window, and the page is not serialized, parsed or laid out (`PageWork` counts that, for the tests). Before,
+the document had a PNG of every canvas.
+
+While the tick is off, something from outside can still give the page work: a graphics card that is back after
+a reset, for example. `InteractiveSession.WorkArrived` tells the window.
 
 ## Keys, typed text, and the controls the window hosts
 

@@ -28,6 +28,7 @@ Broiler Browser is a native web browser for Windows, Linux, and Android built on
 | Save a favorite | Select the star beside the address bar. Select it again to remove the favorite. |
 | Fill in a form | Edit text fields, choose options, toggle checkboxes or radio buttons, and submit the form. |
 | Print the current page | Press **Ctrl+P** to print with the current form values and print styles. See [printing limits](#printing). |
+| Let pages draw with WebGL | Start the browser with `--webgl`. It is off by default, because it does not conform to the specification yet. Read [what it means](docs/webgl.md) first. |
 | Inspect a page without a window | Use [Broiler.Cli](docs/command-line.md) to save rendered images, export the DOM, evaluate JavaScript, or analyze failures. |
 
 Favorites are saved to the default profile’s favorites file. Cookies stay in memory for

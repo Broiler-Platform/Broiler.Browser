@@ -72,8 +72,8 @@ jobs:
       # The JavaScript engine is a package, and src/Broiler.Browser.Core references one
       # of two by configuration: Broiler.HtmlBridge.Scripting brings Broiler.JS, and
       # under the -VM pair Broiler.HtmlBridge.Scripting.Vm brings Broiler.VM instead.
-      # This is the only pass that looks at the second. Measured on 2027-01-01: 97
-      # packages for the Windows head and 94 for the Linux one under Debug, 95 and 92
+      # This is the only pass that looks at the second. Measured on 2027-01-02: 102
+      # packages for the Windows head and 99 for the Linux one under Debug, 100 and 97
       # under Debug-VM.
       - name: Verify one assembly per name (VM profile)
         shell: bash
@@ -335,6 +335,17 @@ jobs:
       - name: Build
         run: dotnet build ${{ matrix.solution }} -c ${{ matrix.configuration }}
 
+      # Mesa draws on the CPU. The Windows runner has no graphics driver that is new enough, and the tests of WebGL
+      # are skipped there. On Linux they have to run, with Babylon.js and PixiJS from npm
+      # (src/Broiler.Browser.Core.Tests/WebGLScenes/README.md).
+      - name: Install a graphics driver, and get the libraries for WebGL
+        if: matrix.test && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libegl1
+          node scripts/webgl-scenes.mjs fetch "$RUNNER_TEMP/webgl-libraries"
+          printf '%s\n' LIBGL_ALWAYS_SOFTWARE=1 BROILER_REQUIRE_OPENGL=1 "BROILER_WEBGL_LIBRARIES=$RUNNER_TEMP/webgl-libraries" >> "$GITHUB_ENV"
+
       - name: Test
         if: matrix.test
         run: dotnet test ${{ matrix.solution }} -c ${{ matrix.configuration }} --no-build
@@ -471,6 +482,14 @@ jobs:
       - name: Show a page in the browser
         shell: pwsh
         run: ./scripts/check-published-browser.ps1 native/browser/${{ matrix.head }}${{ matrix.extension }}
+
+      # One of the tests below draws with WebGL. A program of Native AOT finds the functions of a driver in its own way.
+      - name: Install a graphics driver
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libegl1
+          printf '%s\n' LIBGL_ALWAYS_SOFTWARE=1 BROILER_REQUIRE_OPENGL=1 >> "$GITHUB_ENV"
 
       # The tests that start the command line, which here start the published one.
       - name: Capture, evaluate and analyze pages with the command line

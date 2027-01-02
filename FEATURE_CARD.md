@@ -44,6 +44,7 @@ The preview is intended for evaluation and compatibility testing. Some web APIs 
 | Forms | Implemented for common controls | Edit text, select options, toggle checkboxes and radio buttons, and submit URL-encoded form values. |
 | Networking | Implemented | [HTTP/2 with HTTP/1.1 fallback](docs/http2-support.md). Navigations and subresources share a profile’s network session and in-memory cookies. HTTP/3 is disabled. |
 | Printing | Partial | Print the live document through Windows, Linux CUPS, or Android. Frame contents, CSS `@page` sizing and margins, and script-triggered printing are unsupported. |
+| WebGL | Experimental, off by default | `webgl` and `webgl2` with the switch `--webgl`, on Linux and Windows. It does not conform to the specification yet, and pages' shaders run in the graphics driver. Read [what that means](docs/webgl.md). |
 | Headless capture | Implemented | Export HTML or text after script execution, capture images, and write JavaScript evaluation results as JSON. |
 | Diagnostics | Implemented | Analyze a page, collect diagnostic files, run engine smoke tests, or reproduce layout failures with a seed. |
 | Alternative JavaScript engine | Experimental | In the [VM configurations](docs/vm-javascript-profile.md) pages run on Broiler.VM, and `Release-VM` publishes as one Native AOT executable. The releases use Broiler.JS. |

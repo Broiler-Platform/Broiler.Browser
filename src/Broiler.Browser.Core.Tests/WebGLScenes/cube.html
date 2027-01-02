@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html><head><title>Cube</title><style>body { margin: 0; background: #ddd } canvas { display: block; margin: 20px; border: 2px solid #333 }</style></head>
+<body><canvas id="c" width="280" height="200"></canvas>
+<script>
+// A lit cube with a picture on every side, which turns with each frame. It stands still after 30 of them.
+var gl = document.getElementById('c').getContext('webgl2');
+function shader(type, text) {
+  var it = gl.createShader(type);
+  gl.shaderSource(it, '#version 300 es\nprecision highp float;\n' + text);
+  gl.compileShader(it);
+  if (!gl.getShaderParameter(it, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(it));
+  return it;
+}
+var program = gl.createProgram();
+gl.attachShader(program, shader(gl.VERTEX_SHADER,
+  'in vec3 at; in vec3 normal; in vec2 uv; out vec3 n; out vec2 t; uniform mat4 turn, view;' +
+  'void main() { n = mat3(turn) * normal; t = uv; gl_Position = view * turn * vec4(at, 1); }'));
+gl.attachShader(program, shader(gl.FRAGMENT_SHADER,
+  'in vec3 n; in vec2 t; out vec4 color; uniform sampler2D picture;' +
+  'void main() { float light = 0.35 + 0.65 * max(dot(normalize(n), normalize(vec3(0.4, 0.6, 0.7))), 0.0); color = vec4(texture(picture, t).rgb * light, 1); }'));
+gl.linkProgram(program);
+gl.useProgram(program);
+
+var vertices = [], indices = [];
+[[0, 1, 2], [1, 2, 0], [2, 0, 1]].forEach(function (axes) {
+  [1, -1].forEach(function (side) {
+    var first = vertices.length / 8, normal = [0, 0, 0];
+    normal[axes[0]] = side;
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (corner) {
+      var at = [0, 0, 0];
+      at[axes[0]] = side;
+      at[axes[1]] = corner[0] * side;
+      at[axes[2]] = corner[1];
+      vertices.push.apply(vertices, at.concat(normal, [(corner[0] + 1) / 2, (corner[1] + 1) / 2]));
+    });
+    indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+  });
+});
+gl.bindVertexArray(gl.createVertexArray());
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+[['at', 3, 0], ['normal', 3, 12], ['uv', 2, 24]].forEach(function (it) {
+  var place = gl.getAttribLocation(program, it[0]);
+  gl.enableVertexAttribArray(place);
+  gl.vertexAttribPointer(place, it[1], gl.FLOAT, false, 32, it[2]);
+});
+
+// The picture is drawn on a canvas of two dimensions.
+var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+canvas.width = canvas.height = 64;
+ctx.fillStyle = '#fc3';
+ctx.fillRect(0, 0, 64, 64);
+ctx.fillStyle = '#269';
+for (var i = 0; i < 32; i++) if ((i + (i >> 2)) % 2) ctx.fillRect(i % 4 * 16, (i >> 2) * 8, 16, 8);
+ctx.fillStyle = '#c33';
+ctx.fillRect(24, 24, 16, 16);
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+
+function times(a, b) {
+  return a.map(function (_, i) { var sum = 0; for (var k = 0; k < 4; k++) sum += a[k * 4 + i % 4] * b[(i >> 2) * 4 + k]; return sum; });
+}
+function around(axis, angle) {
+  var c = Math.cos(angle), s = Math.sin(angle);
+  return axis === 'x' ? [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1] : [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1];
+}
+var near = 1, far = 20, f = 1.8;
+var view = times([f / 1.4, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, 2 * far * near / (near - far), 0],
+  [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -4.5, 1]);
+gl.uniformMatrix4fv(gl.getUniformLocation(program, 'view'), false, view);
+gl.enable(gl.DEPTH_TEST);
+gl.enable(gl.CULL_FACE);
+gl.clearColor(0.1, 0.1, 0.15, 1);
+
+var frame = 0;
+requestAnimationFrame(function draw() {
+  frame++;
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(gl.getUniformLocation(program, 'turn'), false, times(around('x', 0.5), around('y', 0.1 + frame * 0.02)));
+  gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_SHORT, 0);
+  if (frame < 30) requestAnimationFrame(draw); else location.hash = 'done';
+});
+</script></body></html>

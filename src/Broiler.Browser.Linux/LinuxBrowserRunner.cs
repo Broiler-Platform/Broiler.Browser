@@ -9,6 +9,7 @@ using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Linux;
 using Broiler.Graphics.Linux.OpenGL;
 using Broiler.Hosting.Linux;
+using Broiler.HtmlBridge;
 
 namespace Broiler.Browser;
 
@@ -72,9 +73,17 @@ internal static class LinuxBrowserRunner
             },
             () => clipboard is not null && clipboard.TryGetText(out string text) ? text : null,
             text => clipboard?.SetText(text));
-        // The run's one profile, declared before the app so it is disposed after it.
+        // The run's one profile, and WebGL if it is turned on, declared before the app so they are disposed after it.
         using BrowserProfile profile = BrowserProfile.CreateDefault();
-        using BrowserApp app = new(host, () => cpuReplay ?? (IBroilerRenderer)renderer, options.InitialUrl, static _ => { }, profile)
+        using WebGLCanvasContexts? webGL = options.WebGL ? WebGLSetting.TurnOn() : null;
+        if (webGL is not null)
+        {
+            Console.WriteLine(WebGLSetting.Describe(webGL));
+            Console.WriteLine();
+        }
+
+        using BrowserApp app = new(host, () => cpuReplay ?? (IBroilerRenderer)renderer, options.InitialUrl, static _ => { }, profile,
+            canvasContexts: webGL)
         {
             // Without libcups there is nothing to print to, and Ctrl+P says so.
             PrintHost = LinuxCupsPrintHost.IsAvailable ? new LinuxCupsPrintHost(new Broiler.Documents.Pdf.Writing.PdfRasterPageWriter()) : null,

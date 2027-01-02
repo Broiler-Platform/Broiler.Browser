@@ -8,7 +8,8 @@ internal sealed record LinuxBrowserOptions(
     int Height,
     int DurationMilliseconds,
     string? InitialUrl,
-    string? ArtifactDirectory)
+    string? ArtifactDirectory,
+    bool WebGL)
 {
     public static LinuxBrowserOptions Parse(string[] args)
     {
@@ -19,6 +20,7 @@ internal sealed record LinuxBrowserOptions(
         int durationMilliseconds = 5000;
         string? initialUrl = null;
         string? artifactDirectory = null;
+        bool webGL = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -33,7 +35,8 @@ internal sealed record LinuxBrowserOptions(
                     Height: height,
                     DurationMilliseconds: durationMilliseconds,
                     InitialUrl: initialUrl,
-                    ArtifactDirectory: artifactDirectory);
+                    ArtifactDirectory: artifactDirectory,
+                    WebGL: webGL);
             }
 
             if (arg.Equals("--window", StringComparison.OrdinalIgnoreCase))
@@ -46,6 +49,12 @@ internal sealed record LinuxBrowserOptions(
             {
                 openWindow = false;
                 runUntilClose = false;
+                continue;
+            }
+
+            if (arg.Equals(WebGLSetting.Switch, StringComparison.OrdinalIgnoreCase))
+            {
+                webGL = true;
                 continue;
             }
 
@@ -103,7 +112,8 @@ internal sealed record LinuxBrowserOptions(
             Height: height,
             DurationMilliseconds: durationMilliseconds,
             InitialUrl: initialUrl,
-            ArtifactDirectory: artifactDirectory);
+            ArtifactDirectory: artifactDirectory,
+            WebGL: webGL);
     }
 
     public static void PrintHelp()
@@ -119,6 +129,9 @@ internal sealed record LinuxBrowserOptions(
         Console.WriteLine("  --duration-ms <ms>       Windowed run duration unless --run-until-close is used. Default: 5000.");
         Console.WriteLine("  --run-until-close        Keep the window open until it is closed.");
         Console.WriteLine("  --artifact-dir <path>    Save backend and CPU-rendered PNG snapshots.");
+        Console.WriteLine("  --webgl                  Let pages draw with WebGL (off by default). It does not conform to the");
+        Console.WriteLine("                           specification yet, and the pages' programs for the graphics card run");
+        Console.WriteLine("                           in your graphics driver: use it with pages that you trust.");
         Console.WriteLine("  --help                   Show this help.");
     }
 

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html><head><title>Babylon.js</title><style>body { margin: 0; background: #ddd } canvas { display: block; margin: 20px; width: 360px; height: 240px }</style></head>
+<body><canvas id="c" width="360" height="240"></canvas>
+<script src="babylon.js"></script>
+<script>
+// A scene of Babylon.js: materials, textures, two lights and a shadow. Everything turns with each frame, and stands still after 20.
+var engine = new BABYLON.Engine(document.getElementById('c'), true, { stencil: true });
+var scene = new BABYLON.Scene(engine);
+scene.clearColor = new BABYLON.Color4(0.2, 0.25, 0.35, 1);
+var camera = new BABYLON.ArcRotateCamera('camera', -1.2, 1.05, 11, new BABYLON.Vector3(0, 1, 0), scene);
+var sky = new BABYLON.HemisphericLight('sky', new BABYLON.Vector3(0, 1, 0), scene);
+sky.intensity = 0.45;
+var sun = new BABYLON.DirectionalLight('sun', new BABYLON.Vector3(-1, -2, 1), scene);
+sun.position = new BABYLON.Vector3(5, 10, -5);
+
+function checked(name, one, other) {
+  var texture = new BABYLON.DynamicTexture(name, 128, scene, true), ctx = texture.getContext();
+  for (var i = 0; i < 64; i++) {
+    ctx.fillStyle = (i + (i >> 3)) % 2 ? one : other;
+    ctx.fillRect(i % 8 * 16, (i >> 3) * 16, 16, 16);
+  }
+  texture.update();
+  return texture;
+}
+function material(name, set) {
+  var it = new BABYLON.StandardMaterial(name, scene);
+  for (var key in set) it[key] = set[key];
+  return it;
+}
+var ground = BABYLON.MeshBuilder.CreateGround('ground', { width: 9, height: 9 }, scene);
+ground.material = material('ground', { diffuseTexture: checked('floor', '#ccc', '#888'), specularColor: BABYLON.Color3.Black() });
+ground.receiveShadows = true;
+var box = BABYLON.MeshBuilder.CreateBox('box', { size: 1.8 }, scene);
+box.position.set(-1.8, 1.3, 0);
+box.material = material('box', { diffuseTexture: checked('crate', '#d94', '#842') });
+var ball = BABYLON.MeshBuilder.CreateSphere('ball', { diameter: 2, segments: 24 }, scene);
+ball.position.set(1.5, 1.4, 0.6);
+ball.material = material('ball', { diffuseColor: new BABYLON.Color3(0.2, 0.5, 0.9), specularPower: 48 });
+var ring = BABYLON.MeshBuilder.CreateTorus('ring', { diameter: 1.8, thickness: 0.35, tessellation: 32 }, scene);
+ring.position.set(0.4, 2.6, -1);
+ring.material = material('ring', { diffuseColor: new BABYLON.Color3(0.8, 0.2, 0.3), alpha: 0.7 });
+var shadows = new BABYLON.ShadowGenerator(512, sun);
+shadows.usePercentageCloserFiltering = true;
+[box, ball, ring].forEach(function (mesh) { shadows.addShadowCaster(mesh); });
+
+var frame = 0;
+scene.executeWhenReady(function () {
+  engine.runRenderLoop(function () {
+    frame++;
+    box.rotation.y = frame * 0.03;
+    ring.rotation.x = 0.6 + frame * 0.02;
+    scene.render();
+    if (frame === 20) {
+      engine.stopRenderLoop();
+      location.hash = 'done';
+    }
+  });
+});
+</script></body></html>

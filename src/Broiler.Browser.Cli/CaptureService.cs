@@ -4,7 +4,9 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Broiler.App.Rendering;
 using Broiler.Browser;
+using Broiler.Graphics.Rendering;
 using Broiler.HTML.Image;
+using Broiler.HtmlBridge;
 using Broiler.Media.Image;
 
 namespace Broiler.Cli;
@@ -228,7 +230,8 @@ public sealed record PageEvaluation(int Index, string Expression, string? Type, 
 /// window run through the window's own pipeline (<see cref="HeadlessBrowser"/>) — and writes the
 /// result out as a document, an image, or a report of what its JavaScript computed.
 /// </summary>
-public class CaptureService
+/// <param name="canvasContexts">Where the page's canvases get WebGL from (<c>--webgl</c>), or null for none.</param>
+public class CaptureService(ICanvasContextProvider? canvasContexts = null)
 {
     /// <summary>
     /// Loads the page, runs its scripts, and saves the document they left as HTML, or as plain text
@@ -254,6 +257,7 @@ public class CaptureService
             new HeadlessBrowserOptions
             {
                 Viewport = () => new Size(options.Width, options.Height),
+                CanvasContexts = canvasContexts,
             });
         LoadedPage page = await browser.LoadAsync(options.Url, options.FollowFirstLink);
         using var scripted = browser.Run(page);
@@ -287,6 +291,7 @@ public class CaptureService
             new HeadlessBrowserOptions
             {
                 Viewport = () => new Size(options.Width, options.Height),
+                CanvasContexts = canvasContexts,
             });
         LoadedPage page = await browser.LoadAsync(options.Url, followFirstLink: false);
         using var scripted = browser.Run(page, needsRealm: true);
@@ -346,11 +351,16 @@ public class CaptureService
             new HeadlessBrowserOptions
             {
                 Viewport = () => new Size(options.Width, options.Height),
+                CanvasContexts = canvasContexts,
             });
         LoadedPage page = await browser.LoadAsync(options.Url, options.FollowFirstLink);
         string html;
+        IReadOnlyDictionary<ulong, ILiveSurface> canvases;
         using (var scripted = browser.Run(page))
+        {
             html = scripted.Serialize();
+            canvases = scripted.CopyCanvasPictures();
+        }
 
         // The production render preparation — strip the already-executed scripts, drop noscript
         // fallback, empty iframe fallback — so that HtmlRender produces clean output. This is the
@@ -366,18 +376,18 @@ public class CaptureService
         var fragment = new Uri(options.Url).Fragment;
         if (!string.IsNullOrEmpty(fragment) && fragment.StartsWith('#') && fragment.Length > 1)
         {
-            RenderAtAnchor(html, fragment[1..], page.FinalUrl, options, format);
+            RenderAtAnchor(html, fragment[1..], page.FinalUrl, options, format, canvases);
         }
         else if (options.FullPage)
         {
             HtmlRender.RenderToFileAutoSizedWithStyleSet(html, options.OutputPath,
                 maxWidth: options.Width, maxHeight: options.Height,
-                format: format, quality: 90, baseUrl: page.FinalUrl);
+                format: format, quality: 90, baseUrl: page.FinalUrl, canvasSurfaces: canvases);
         }
         else
         {
             HtmlRender.RenderToFileWithStyleSet(
-                html, options.Width, options.Height, options.OutputPath, format, baseUrl: page.FinalUrl);
+                html, options.Width, options.Height, options.OutputPath, format, baseUrl: page.FinalUrl, canvasSurfaces: canvases);
         }
     }
 
@@ -389,14 +399,15 @@ public class CaptureService
     /// region starting at the anchor's Y position.
     /// </summary>
     private static void RenderAtAnchor(string html, string elementId, string baseUrl, ImageCaptureOptions options,
-        ImageEncodeFormat format)
+        ImageEncodeFormat format, IReadOnlyDictionary<ulong, ILiveSurface> canvases)
     {
         using var bitmap = HtmlRender.RenderToImageAtAnchorWithStyleSet(
             html,
             elementId,
             options.Width,
             options.Height,
-            baseUrl: baseUrl);
+            baseUrl: baseUrl,
+            canvasSurfaces: canvases);
 
         if (bitmap is null)
         {
@@ -406,7 +417,8 @@ public class CaptureService
                 options.Height,
                 options.OutputPath,
                 format,
-                baseUrl: baseUrl);
+                baseUrl: baseUrl,
+                canvasSurfaces: canvases);
             return;
         }
 

@@ -60,6 +60,22 @@ internal sealed class CpuReplayRenderer(IBroilerRenderer backend) : IBroilerRend
         return image;
     }
 
+    public BImageHandle CreateImage(ILiveSurface surface)
+    {
+        BImageHandle image = _backend.CreateImage(surface);
+        try
+        {
+            _cpuImages[image.Handle.Id] = _cpu.CreateImage(surface);
+        }
+        catch
+        {
+            _backend.ReleaseImage(image);
+            throw;
+        }
+
+        return image;
+    }
+
     public void ReleaseImage(BImageHandle image)
     {
         _backend.ReleaseImage(image);

@@ -73,7 +73,8 @@ internal sealed class HeadlessBrowser : IDisposable
                 _profile.DocumentCookies,
                 DocumentFor,
                 options.WrapLayoutView,
-                options.Viewport)));
+                options.Viewport,
+                options.CanvasContexts)));
         Engine = BrowserApp.NewScriptEngine(_bridges);
         if (options.Profiler is { } profiler)
             Engine.Profiler = profiler;
@@ -254,8 +255,8 @@ internal sealed class HeadlessBrowser : IDisposable
 }
 
 /// <summary>
-/// What a <see cref="HeadlessBrowser"/> composes differently from the window. The captures use
-/// <see cref="Default"/>, which is the window's composition; <c>--analyze</c> sets every one.
+/// What a <see cref="HeadlessBrowser"/> composes differently from the window, and what its user has turned on. The
+/// captures have the window's composition; <c>--analyze</c> sets every one.
 /// </summary>
 internal sealed record HeadlessBrowserOptions
 {
@@ -283,4 +284,7 @@ internal sealed record HeadlessBrowserOptions
     /// is made, or null for the bridge's default (1024×768).
     /// </summary>
     public Func<Size?>? Viewport { get; init; }
+
+    /// <summary>Where the page's canvases get WebGL from, or null for none, as in a window without the setting.</summary>
+    public ICanvasContextProvider? CanvasContexts { get; init; }
 }

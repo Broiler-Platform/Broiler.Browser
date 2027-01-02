@@ -6,6 +6,7 @@ using Broiler.Graphics.Color;
 using Broiler.Graphics.Geometry;
 using Broiler.Graphics.Imaging;
 using Broiler.Graphics.Rendering;
+using Broiler.HtmlBridge;
 
 namespace Broiler.Cli.Analysis;
 
@@ -57,7 +58,8 @@ internal static class WindowProbe
         TimeSpan budget,
         NetworkRecorder? recorder = null,
         int? submitForm = null,
-        TimeSpan? navigationTimeout = null)
+        TimeSpan? navigationTimeout = null,
+        ICanvasContextProvider? canvasContexts = null)
     {
         var clock = Stopwatch.StartNew();
         var posted = new ConcurrentQueue<Action>();
@@ -86,7 +88,7 @@ internal static class WindowProbe
             });
         using BImageRenderer renderer = new();
         using BrowserApp app = new(host, () => renderer, url, static _ => { }, profile,
-            wrapNetwork: _ => network, initialRequest: initialRequest);
+            wrapNetwork: _ => network, initialRequest: initialRequest, canvasContexts: canvasContexts);
 
         var settled = false;
         while (clock.Elapsed < budget)

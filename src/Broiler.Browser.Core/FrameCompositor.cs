@@ -12,15 +12,16 @@ namespace Broiler.Browser;
 
 /// <summary>
 /// Makes the container of one document: its markup, its base URL, the network it loads through, the
-/// request context it loads as, and the viewport its media queries resolve against. The window makes
-/// a frame's the way it makes a page's.
+/// request context it loads as, the viewport its media queries resolve against, and what its canvases
+/// show. The window makes a frame's the way it makes a page's.
 /// </summary>
 internal delegate HtmlContainer ContentContainerFactory(
     string html,
     string baseUrl,
     IBrowserRequestTransport? network,
     DocumentRequestContext? document,
-    SizeF viewport);
+    SizeF viewport,
+    IReadOnlyDictionary<ulong, ILiveSurface>? canvasSurfaces);
 
 /// <summary>
 /// Paints the documents of a page's nested browsing contexts — <c>&lt;iframe&gt;</c>,
@@ -89,6 +90,9 @@ internal sealed class FrameCompositor : IDisposable
     /// <summary>Whether every frame, nested ones included, has its render list.</summary>
     private bool IsBuilt => _frames.TrueForAll(static frame => frame.IsBuilt);
 
+    /// <summary>Whether a canvas in a frame, or in one inside it, has got another size (<see cref="HtmlGraphicsRenderList.NeedsNewList"/>).</summary>
+    public bool NeedNewLists => _frames.Exists(static frame => frame.NeedsNewList);
+
     /// <summary>
     /// Brings the frames in line with <paramref name="page"/>'s latest layout and builds their render
     /// lists with <paramref name="renderer"/>.
@@ -104,7 +108,7 @@ internal sealed class FrameCompositor : IDisposable
         ArgumentNullException.ThrowIfNull(page);
 
         var tree = _depth < MaxDepth ? page.LatestFragmentTree : null;
-        if (ReferenceEquals(tree, _tree) && IsBuilt)
+        if (ReferenceEquals(tree, _tree) && IsBuilt && !NeedNewLists)
             return;
 
         _tree = tree;
@@ -227,6 +231,8 @@ internal sealed class FrameCompositor : IDisposable
 
         public bool IsBuilt => _renderList is not null && nested.IsBuilt;
 
+        public bool NeedsNewList => _renderList is { NeedsNewList: true } || nested.NeedNewLists;
+
         public bool TryUpdate(
             IBroilerRenderer renderer,
             HtmlContainer page,
@@ -245,7 +251,7 @@ internal sealed class FrameCompositor : IDisposable
 
                 _container?.Dispose();
                 var network = document is null ? null : page.RequestTransport;
-                _container = createContainer(PrepareForBrowsing(source), baseUrl, network, document, box.Size);
+                _container = createContainer(PrepareForBrowsing(source), baseUrl, network, document, box.Size, page.CanvasSurfaces);
                 _page = page.DocumentContext;
                 _baseUrl = fragment.EmbeddedDocumentBaseUrl;
                 reparsed = true;
@@ -255,6 +261,7 @@ internal sealed class FrameCompositor : IDisposable
                 // The same document, moved on: parsed again in the same container, which keeps what
                 // it loaded, the way the page's own container is when its scripts change it.
                 _container.MaxSize = box.Size;
+                _container.CanvasSurfaces = page.CanvasSurfaces;
                 _container.SetHtmlWithStyleSet(PrepareForBrowsing(source), baseUrl: baseUrl);
                 reparsed = true;
             }
@@ -269,11 +276,13 @@ internal sealed class FrameCompositor : IDisposable
                 _laidOutAt = box.Size;
             }
 
-            ReleaseRenderList();
+            // The new list before the old one goes: canvases keep their images then, and what these show.
+            var before = _renderList;
             _renderList = HtmlGraphicsRenderListBuilder.Build(
                 renderer,
                 container.CreateDisplayList(),
                 new RectangleF(PointF.Empty, box.Size));
+            before?.Dispose();
             _element = element;
             _box = box;
             nested.Update(renderer, container);

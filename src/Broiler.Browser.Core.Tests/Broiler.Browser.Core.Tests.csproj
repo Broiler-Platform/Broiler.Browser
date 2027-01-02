@@ -44,6 +44,11 @@
   -->
 
   <ItemGroup>
+    <!-- Pages that draw with WebGL, and what Chromium makes of them (WebGLScenes/README.md). -->
+    <Content Include="WebGLScenes\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 

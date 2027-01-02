@@ -254,7 +254,8 @@ public class WindowFrameTests
         string baseUrl,
         IBrowserRequestTransport? network,
         DocumentRequestContext? document,
-        SizeF viewport)
+        SizeF viewport,
+        IReadOnlyDictionary<ulong, ILiveSurface>? canvasSurfaces = null)
     {
         var container = new HtmlContainer
         {
@@ -264,6 +265,7 @@ public class WindowFrameTests
             RequestTransport = network,
             DocumentContext = document,
             MaxSize = viewport,
+            CanvasSurfaces = canvasSurfaces,
         };
         container.SetHtmlWithStyleSet(html, baseUrl: baseUrl);
         return container;

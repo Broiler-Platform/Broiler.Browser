@@ -63,6 +63,7 @@
     <PackageReference Include="Broiler.HTML.Image" />
     <PackageReference Include="Broiler.HtmlBridge.Core" />
     <PackageReference Include="Broiler.HtmlBridge.Dom" />
+    <PackageReference Include="Broiler.HtmlBridge.WebGL" />
     <PackageReference Include="Broiler.Net" />
     <PackageReference Include="Broiler.Input.Keyboard" />
     <PackageReference Include="Broiler.Input.Mouse" />

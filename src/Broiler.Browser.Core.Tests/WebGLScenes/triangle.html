@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><title>Triangle</title><style>body { margin: 0; background: #ddd } canvas { display: block; margin: 20px; border: 2px solid #333 }</style></head>
+<body><canvas id="c" width="280" height="200"></canvas>
+<script>
+// One triangle with a colour at each corner, which every introduction to WebGL begins with. It is drawn 30 times.
+var gl = document.getElementById('c').getContext('webgl');
+function shader(type, text) {
+  var it = gl.createShader(type);
+  gl.shaderSource(it, text);
+  gl.compileShader(it);
+  if (!gl.getShaderParameter(it, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(it));
+  return it;
+}
+var program = gl.createProgram();
+gl.attachShader(program, shader(gl.VERTEX_SHADER, 'attribute vec2 at; attribute vec3 color; varying vec3 v; void main() { v = color; gl_Position = vec4(at, 0, 1); }'));
+gl.attachShader(program, shader(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec3 v; void main() { gl_FragColor = vec4(v, 1); }'));
+gl.linkProgram(program);
+gl.useProgram(program);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.8, -0.7, 1, 0, 0, 0.8, -0.7, 0, 1, 0, 0, 0.8, 0, 0, 1]), gl.STATIC_DRAW);
+['at', 'color'].forEach(function (name, index) {
+  var place = gl.getAttribLocation(program, name);
+  gl.enableVertexAttribArray(place);
+  gl.vertexAttribPointer(place, 2 + index, gl.FLOAT, false, 20, 8 * index);
+});
+gl.clearColor(1, 1, 1, 1);
+var frame = 0;
+requestAnimationFrame(function draw() {
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (++frame < 30) requestAnimationFrame(draw); else location.hash = 'done';
+});
+</script></body></html>

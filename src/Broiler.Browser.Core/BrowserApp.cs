@@ -49,6 +49,7 @@ internal sealed partial class BrowserApp : IDisposable
     private readonly UiSession _session;
     private readonly BrowserProfile _profile;
     private readonly IBrowserRequestTransport _network;
+    private readonly ICanvasContextProvider? _canvasContexts;
     private readonly bool _ownsProfile;
     private readonly FavoritesManager _favorites;
     private readonly List<PageRequest> _history = [];
@@ -111,8 +112,9 @@ internal sealed partial class BrowserApp : IDisposable
         Action<bool> setAnimationActive,
         BrowserProfile profile,
         Func<IBrowserRequestTransport, IBrowserRequestTransport>? wrapNetwork = null,
-        PageRequest? initialRequest = null)
-        : this(host, getRenderer, initialUrl, setAnimationActive, profile ?? throw new ArgumentNullException(nameof(profile)), ownsProfile: false, wrapNetwork, initialRequest)
+        PageRequest? initialRequest = null,
+        ICanvasContextProvider? canvasContexts = null)
+        : this(host, getRenderer, initialUrl, setAnimationActive, profile ?? throw new ArgumentNullException(nameof(profile)), ownsProfile: false, wrapNetwork, initialRequest, canvasContexts)
     {
     }
 
@@ -124,9 +126,11 @@ internal sealed partial class BrowserApp : IDisposable
         BrowserProfile profile,
         bool ownsProfile,
         Func<IBrowserRequestTransport, IBrowserRequestTransport>? wrapNetwork = null,
-        PageRequest? initialRequest = null)
+        PageRequest? initialRequest = null,
+        ICanvasContextProvider? canvasContexts = null)
     {
         _profile = profile;
+        _canvasContexts = canvasContexts;
         // Outermost, so a frame's navigation is noted for :visited whatever the host wrapped around it.
         _network = new FrameVisitTransport(wrapNetwork?.Invoke(profile.Network) ?? profile.Network, NoteVisited);
         _ownsProfile = ownsProfile;
@@ -165,7 +169,7 @@ internal sealed partial class BrowserApp : IDisposable
             Foreground = BrowserPalette.Muted,
             Trimming = UiTextTrimming.CharacterEllipsis,
         };
-        _viewport = new BrowserViewport(_getRenderer) { VisitedLinkPredicate = IsVisited };
+        _viewport = new BrowserViewport(_getRenderer) { VisitedLinkPredicate = IsVisited, WorkArrived = OnPageWorkArrived };
         _content = new BrowserContent(
             _backButton,
             _forwardButton,
@@ -298,6 +302,9 @@ internal sealed partial class BrowserApp : IDisposable
     /// <summary>The address the window shows.</summary>
     internal string AddressText => _address.Text;
 
+    /// <summary>What was done to show pages. An animation on a canvas needs nothing of it, and that is what tests look at.</summary>
+    internal PageWork Work => _viewport.Work;
+
     internal bool HasSelectableTextAt(BPoint position) =>
         (_session.CapturedElement ?? _session.HitTest(position)) == _viewport &&
         _viewport.HasSelectableTextAt(position);
@@ -354,6 +361,9 @@ internal sealed partial class BrowserApp : IDisposable
     }
 
     public void Invalidate() => _host.RequestInvalidate();
+
+    /// <summary>The page has got something to do that no input has led to, on whatever thread: its tick goes on.</summary>
+    private void OnPageWorkArrived() => _host.Post(AfterPageInput);
 
     public void ReleaseGraphicsResources()
     {
@@ -420,6 +430,12 @@ internal sealed partial class BrowserApp : IDisposable
             SetBusy(false);
             SetStatus(FinishedStatus);
             _setAnimationActive(false);
+        }
+        else if (_isPageBusy && _viewport.IsOnlyAnimating)
+        {
+            // An animation goes on for as long as the page is there. Nobody waits for its end.
+            SetBusy(false);
+            SetStatus(FinishedStatus);
         }
     }
 
@@ -1007,7 +1023,7 @@ internal sealed partial class BrowserApp : IDisposable
         NavigationLoadResult? result = null;
         try
         {
-            result = await LoadUrlOnWorkerAsync(_profile, _network, request, progress, cancellation.Token).ConfigureAwait(false);
+            result = await LoadUrlOnWorkerAsync(_profile, _network, _canvasContexts, request, progress, cancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -1150,12 +1166,19 @@ internal sealed partial class BrowserApp : IDisposable
     /// bridge's default. The window passes its page area, so the page's scripts measure the page on
     /// screen and a click is hit-tested against the layout the user sees.
     /// </param>
+    /// <param name="canvasContexts">Where canvases get WebGL from, or null for no WebGL (<see cref="WebGLSetting"/>).</param>
+    /// <param name="animatesInRealTime">
+    /// Whether the page's animation is shown as it runs. The window does, and steps the page for each frame. A capture shows
+    /// the page once, and waits for no clock.
+    /// </param>
     internal static DomBridgeSessionOptions BridgeOptions(
         IBrowserRequestTransport network,
         IDocumentCookieAccess cookies,
         Func<Uri, DocumentRequestContext> documents,
         Func<Broiler.Layout.ILayoutView, Broiler.Layout.ILayoutView>? wrapLayoutView = null,
-        Func<Size?>? viewport = null) =>
+        Func<Size?>? viewport = null,
+        ICanvasContextProvider? canvasContexts = null,
+        bool animatesInRealTime = false) =>
         new()
         {
             Network = network,
@@ -1165,11 +1188,14 @@ internal sealed partial class BrowserApp : IDisposable
                 ? () => new HeadlessLayoutView(network, documents)
                 : () => wrapLayoutView(new HeadlessLayoutView(network, documents)),
             Viewport = viewport,
+            CanvasContexts = canvasContexts,
+            AnimatesInRealTime = animatesInRealTime,
         };
 
     private static async Task<NavigationLoadResult> LoadUrlOnWorkerAsync(
         BrowserProfile profile,
         IBrowserRequestTransport network,
+        ICanvasContextProvider? canvasContexts,
         PageRequest request,
         LoadProgress progress,
         CancellationToken cancellationToken)
@@ -1186,7 +1212,8 @@ internal sealed partial class BrowserApp : IDisposable
         using var pipeline = new RenderingPipeline(
             new PageLoader(network),
             NewScriptEngine(new DomBridgeFactory(BridgeOptions(
-                network, profile.DocumentCookies, DocumentFor, viewport: () => ViewportOf(progress)))),
+                network, profile.DocumentCookies, DocumentFor, viewport: () => ViewportOf(progress),
+                canvasContexts: canvasContexts, animatesInRealTime: true))),
             network);
 
         // Keyed by everything ahead of the query, because that is what separates a chain moving on
@@ -1241,8 +1268,11 @@ internal sealed partial class BrowserApp : IDisposable
                     // with. Settling silently is what made a page that animates while loading arrive
                     // already finished: Acid3 advances its score one test per setTimeout, so the whole
                     // count ran here, before the first paint, and the browser showed only the total.
+                    //
+                    // An animation is not waited for. It never ends, and the viewport goes on with it
+                    // (DomBridgeSessionOptions.AnimatesInRealTime).
                     string initial = session.SettleLoadWindow(
-                        serialize => progress.PublishFrame(serialize, normalisedUrl, document),
+                        serialize => progress.PublishFrame(session, serialize, normalisedUrl, document),
                         cancellationToken);
                     if (!string.IsNullOrWhiteSpace(initial))
                     {
@@ -1293,7 +1323,8 @@ internal sealed partial class BrowserApp : IDisposable
                 // find it from the fragment it was opened at.
                 HtmlContainer container = BrowserViewport.CreateContentContainer(
                     html, normalisedUrl, network, document, progress.LastFrame, progress.Viewport,
-                    progress.VisitedLinks, session is null ? FragmentOf(normalisedUrl) ?? FragmentOf(request.Url) : null);
+                    progress.VisitedLinks, session is null ? FragmentOf(normalisedUrl) ?? FragmentOf(request.Url) : null,
+                    session?.CanvasSurfaces);
                 return NavigationLoadResult.FromSuccess(
                     normalisedUrl,
                     container,
@@ -1638,6 +1669,7 @@ internal sealed partial class BrowserApp : IDisposable
         private readonly Stopwatch _settling = new();
         private TimeSpan _frameWork;
         private string? _lastPublishedHtml;
+        private (InteractiveSession Page, DocumentState State, long CanvasVersion)? _lastPublished;
 
         /// <summary>
         /// The container of the last frame published, whose subresource cache the next frame and the
@@ -1660,13 +1692,29 @@ internal sealed partial class BrowserApp : IDisposable
         /// when frames have used up their share of the settle.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// The frame is the same document as the final one, so its container loads its stylesheets,
         /// fonts and images as that document's requests, through the profile's network.
+        /// </para>
+        /// <para>
+        /// A batch that only drew on canvases needs no frame of this kind. The window has the document, and
+        /// only has to paint it again.
+        /// </para>
         /// </remarks>
-        public void PublishFrame(Func<string> serialize, string url, DocumentRequestContext document)
+        public void PublishFrame(InteractiveSession page, Func<string> serialize, string url, DocumentRequestContext document)
         {
             if (Interlocked.CompareExchange(ref _state, InFlight, Idle) != Idle)
                 return;
+
+            DocumentState state = DocumentState.Of(page);
+            long canvasVersion = page.CanvasSurfaces.Values.Sum(static surface => surface.ContentVersion);
+            if (_lastPublished is { } last && last.Page == page && last.State == state)
+            {
+                _lastPublished = last with { CanvasVersion = canvasVersion };
+                if (canvasVersion == last.CanvasVersion || !app._host.Post(() => app.ShowLoadProgress(navigationGeneration, this)))
+                    Volatile.Write(ref _state, Idle);
+                return;
+            }
 
             // The first frame is what replaces "Loading..." with the page, so it is always worth
             // its cost; the budget governs the ones after it.
@@ -1685,6 +1733,7 @@ internal sealed partial class BrowserApp : IDisposable
             try
             {
                 string html = serialize();
+                _lastPublished = (page, state, canvasVersion);
 
                 // A batch that ran callbacks without touching the DOM — a timer that only reads,
                 // measures or reschedules, which busy pages run many of — leaves the document
@@ -1697,7 +1746,8 @@ internal sealed partial class BrowserApp : IDisposable
 
                 _lastPublishedHtml = html;
                 container = BrowserViewport.CreateContentContainer(
-                    PrepareForBrowsing(html), url, app._network, document, LastFrame, Viewport, app.IsVisited);
+                    PrepareForBrowsing(html), url, app._network, document, LastFrame, Viewport, app.IsVisited,
+                    canvasSurfaces: page.CanvasSurfaces);
                 LastFrame = container;
             }
             catch
@@ -1739,6 +1789,20 @@ internal sealed partial class BrowserApp : IDisposable
         // No session: the settle owns the page's JavaScript until it finishes, and handing the
         // viewport one here would let the animation tick step a context the worker is running.
         _viewport.ReplacePage(container, null, url);
+        ShowLoadProgress(navigationGeneration, progress);
+    }
+
+    /// <summary>
+    /// Has the window painted again for a load: with another of its documents, or because the canvases of the one on
+    /// screen show something else. Runs on the UI thread.
+    /// </summary>
+    private void ShowLoadProgress(long navigationGeneration, LoadProgress progress)
+    {
+        if (_isShuttingDown || navigationGeneration != _navigationGeneration)
+        {
+            progress.FramePainted();
+            return;
+        }
 
         // A frame from a load that has since been superseded may still be waiting on a paint that
         // is never coming; release it rather than leaving that settle held forever.
@@ -1793,10 +1857,12 @@ internal sealed partial class BrowserApp : IDisposable
         }
 
         if (_viewport.HasPendingWork)
+            _setAnimationActive(true);
+
+        if (_viewport.HasPendingWork && !_viewport.IsOnlyAnimating)
         {
             SetBusy(true);
             SetStatus("Rendering...");
-            _setAnimationActive(true);
         }
         else
         {
@@ -2427,11 +2493,21 @@ internal sealed partial class BrowserApp : IDisposable
         private HtmlContainer _container = CreateContentContainer(WelcomePage, string.Empty);
         private HtmlGraphicsRenderList? _renderList;
 
+        /// <summary>
+        /// The list before, until there is a new one, for a page with canvases: the renderer knows what a canvas shows for as
+        /// long as one of the two has an image of it. Without that, a canvas on which a script of a loading page is drawing at
+        /// this moment would be empty until the next frame.
+        /// </summary>
+        private HtmlGraphicsRenderList? _renderListBefore;
+
         /// <summary>The documents of the page's frames, which its display list does not paint.</summary>
         private readonly FrameCompositor _frames;
 
         /// <summary>The window's history, which a frame's links are <c>:visited</c> by too.</summary>
         public Func<Uri, bool>? VisitedLinkPredicate { get; set; }
+
+        /// <summary>Called on whatever thread when the page has got something to do that no step and no input has led to.</summary>
+        public Action? WorkArrived { get; init; }
         private readonly StandardMenu _htmlMenu = new()
         {
             PresentationMode = UiMenuPresentationMode.ContextMenu,
@@ -2442,10 +2518,13 @@ internal sealed partial class BrowserApp : IDisposable
         private InteractiveSession? _interactiveSession;
         private string? _lastAppliedHtml;
 
-        // The session's RenderVersion when the document on screen was taken from it: a move shows the
+        // The state of the session when the document on screen was taken from it: a step or a move shows the
         // page again only when the page has changed since.
-        private long _appliedRenderVersion;
+        private DocumentState _appliedState;
         private long _appliedRenderContentVersion;
+
+        /// <summary>Whether the page's document is newer than the one on screen, because text is selected there.</summary>
+        private bool _isRestyleDeferred;
 
         // A run of presses at one place: when the last one was, where, and how many there have been, so
         // a page is told which press of a double click this is.
@@ -2533,8 +2612,9 @@ internal sealed partial class BrowserApp : IDisposable
             AddChild(_htmlMenu);
             _htmlMenu.ItemInvoked += (_, e) => InvokeHtmlMenuItem(e.Item.Id);
             _getRenderer = getRenderer ?? throw new ArgumentNullException(nameof(getRenderer));
-            _frames = new FrameCompositor((html, baseUrl, network, document, viewport) =>
-                CreateContentContainer(html, baseUrl, network, document, viewport: viewport, visited: VisitedLinkPredicate));
+            _frames = new FrameCompositor((html, baseUrl, network, document, viewport, canvasSurfaces) =>
+                CreateContentContainer(html, baseUrl, network, document, viewport: viewport, visited: VisitedLinkPredicate,
+                    canvasSurfaces: canvasSurfaces));
             _container.LinkClicked += OnLinkClicked;
             _formEditor = new HtmlFormEditor(this);
             _formEditor.Committed += (_, _) => MarkLayoutDirty();
@@ -2558,6 +2638,9 @@ internal sealed partial class BrowserApp : IDisposable
         }
 
         public event EventHandler<BrowserLinkEventArgs>? LinkActivated;
+
+        /// <summary>What was done for the pages of this view since it is there.</summary>
+        internal PageWork Work { get; private set; }
 
         /// <summary>The controls drawn over the page's own.</summary>
         internal IReadOnlyList<UiElement> HostedControls => _controlHost.Controls;
@@ -2618,6 +2701,9 @@ internal sealed partial class BrowserApp : IDisposable
         // hang while the CLI (which asks the bounded question) rendered it.
         public bool HasPendingWork => _interactiveSession?.HasWorkDueInLoadWindow == true;
 
+        /// <summary>Whether all that <see cref="HasPendingWork"/> stands for is the next frame of the page's animation.</summary>
+        public bool IsOnlyAnimating => _interactiveSession?.IsOnlyAnimating == true;
+
         /// <summary>Whether the engine has stopped the page's scripts for good, because one of them did not come to an end.</summary>
         public bool ScriptsStopped => _interactiveSession?.ScriptsStopped == true;
 
@@ -2633,7 +2719,7 @@ internal sealed partial class BrowserApp : IDisposable
             _formState.Reset();
             _controlHost.Clear();
             _controlsDirty = true;
-            DisposeRenderList();
+            RetireRenderList();
             _frames.Clear();
             _container.LinkClicked -= OnLinkClicked;
             _container.Dispose();
@@ -2641,10 +2727,13 @@ internal sealed partial class BrowserApp : IDisposable
             _container = container;
             _container.LinkClicked += OnLinkClicked;
             _interactiveSession = interactiveSession;
+            if (interactiveSession is not null)
+                interactiveSession.WorkArrived += WorkArrived;
             _formState.PageHoldsState = interactiveSession is not null;
             _lastAppliedHtml = documentHtml;
-            _appliedRenderVersion = interactiveSession?.RenderVersion ?? 0;
+            _appliedState = DocumentState.Of(interactiveSession);
             _appliedRenderContentVersion = interactiveSession?.RenderContentVersion ?? 0;
+            _isRestyleDeferred = false;
             BaseUrl = baseUrl ?? string.Empty;
             _scrollY = 0;
             _pageScrollSeen = 0;
@@ -2654,17 +2743,23 @@ internal sealed partial class BrowserApp : IDisposable
             MarkLayoutDirty();
         }
 
+        /// <summary>Runs what the page has to do next. Answers whether there was something: then the window has to be painted.</summary>
+        /// <remarks>
+        /// Most steps of an animation change nothing in the document, if it draws on a canvas. Such a step costs its scripts
+        /// and a frame of the window: the page is not serialized, and not parsed and laid out again. The render list that is
+        /// there draws what the canvases show now.
+        /// </remarks>
         public bool StepAnimation()
         {
-            if (_interactiveSession is null || !_interactiveSession.HasWorkDueInLoadWindow)
-                return false;
-
-            string? html = _interactiveSession.Step();
-            ApplyPageDocument(html);
-
             // The session stays when nothing is left to step: the page's scripts live on in it, for
             // the next thing the user does to the page.
-            return html is not null;
+            if (_interactiveSession is not { HasWorkDueInLoadWindow: true } page || !page.RunStep())
+                return false;
+
+            if (_isRestyleDeferred || DocumentState.Of(page) != _appliedState)
+                ApplyPageDocument(page.CurrentHtml());
+
+            return true;
         }
 
         /// <summary>
@@ -2679,7 +2774,9 @@ internal sealed partial class BrowserApp : IDisposable
         /// </remarks>
         private void ApplyPageDocument(string? html)
         {
-            _appliedRenderVersion = _interactiveSession?.RenderVersion ?? 0;
+            Work = Work with { Documents = Work.Documents + 1 };
+            _appliedState = DocumentState.Of(_interactiveSession);
+            _isRestyleDeferred = false;
             if (string.IsNullOrWhiteSpace(html))
                 return;
 
@@ -2688,7 +2785,10 @@ internal sealed partial class BrowserApp : IDisposable
             // is selected, but apply changes to page content immediately.
             if (contentVersion == _appliedRenderContentVersion &&
                 _container.GetSelectedText() is { Length: > 0 })
+            {
+                _isRestyleDeferred = true;
                 return;
+            }
 
             _appliedRenderContentVersion = contentVersion;
             if (string.Equals(html, _lastAppliedHtml, StringComparison.Ordinal))
@@ -2697,8 +2797,10 @@ internal sealed partial class BrowserApp : IDisposable
             _htmlMenu.ClosePopup();
             _lastAppliedHtml = html;
             _suppressNavigation = true;
+            Work = Work with { Parses = Work.Parses + 1 };
             try
             {
+                _container.CanvasSurfaces = _interactiveSession?.CanvasSurfaces;
                 _container.SetHtmlWithStyleSet(PrepareForBrowsing(html), baseUrl: BaseUrl);
             }
             finally
@@ -2751,8 +2853,13 @@ internal sealed partial class BrowserApp : IDisposable
         public void StopSession()
         {
             _htmlMenu.ClosePopup();
-            _interactiveSession?.Dispose();
-            _interactiveSession = null;
+            if (_interactiveSession is { } page)
+            {
+                _interactiveSession = null;
+                page.WorkArrived -= WorkArrived;
+                page.Dispose();
+            }
+
             _formState.PageHoldsState = false;
         }
 
@@ -2790,6 +2897,10 @@ internal sealed partial class BrowserApp : IDisposable
         /// The fragment the page was opened at, whose element is <c>:target</c>, for a page no script
         /// runs; a page whose scripts run has the bridge mark it.
         /// </param>
+        /// <param name="canvasSurfaces">
+        /// What the canvases in <paramref name="html"/> show, by the numbers that it has for them
+        /// (<see cref="InteractiveSession.CanvasSurfaces"/>); null for a page whose scripts do not run.
+        /// </param>
         public static HtmlContainer CreateContentContainer(
             string html,
             string baseUrl,
@@ -2798,10 +2909,12 @@ internal sealed partial class BrowserApp : IDisposable
             HtmlContainer? sameDocument = null,
             SizeF? viewport = null,
             Func<Uri, bool>? visited = null,
-            string? targetFragment = null)
+            string? targetFragment = null,
+            IReadOnlyDictionary<ulong, ILiveSurface>? canvasSurfaces = null)
         {
             HtmlContainer container = new()
             {
+                CanvasSurfaces = canvasSurfaces,
                 AvoidAsyncImagesLoading = true,
                 AvoidImagesLateLoading = true,
                 BaseUrl = baseUrl,
@@ -2956,14 +3069,19 @@ internal sealed partial class BrowserApp : IDisposable
 
             ClampScroll(viewportHeight);
             ReportViewScroll();
-            if (_renderDirty || _renderList is null)
+            // A list has what canvases show as of now, every time it is drawn. Only one of another size needs a new list,
+            // and that is made from the layout that is there.
+            if (_renderDirty || _renderList is null or { NeedsNewList: true } || _frames.NeedNewLists)
             {
+                Work = Work with { RenderLists = Work.RenderLists + 1 };
                 _container.ScrollOffset = new PointF(0, -_scrollY / _viewportZoom);
-                DisposeRenderList();
+                RetireRenderList();
                 _renderList = HtmlGraphicsRenderListBuilder.Build(
                     renderer,
                     _container.CreateDisplayList(),
                     new RectangleF(0, 0, viewportWidth, viewportHeight));
+                _renderListBefore?.Dispose();
+                _renderListBefore = null;
                 _frames.Update(renderer, _container);
                 _renderDirty = false;
             }
@@ -2985,6 +3103,7 @@ internal sealed partial class BrowserApp : IDisposable
 
             if (_layoutDirty || viewportSize != _lastLayoutSize)
             {
+                Work = Work with { Layouts = Work.Layouts + 1 };
                 _container.Location = PointF.Empty;
                 _container.MaxSize = new SizeF(viewportWidth, viewportHeight);
                 _container.PerformLayout(new RectangleF(0, 0, viewportWidth, viewportHeight));
@@ -3545,7 +3664,7 @@ internal sealed partial class BrowserApp : IDisposable
             if (_interactiveSession is { } following)
                 FollowPageField(following);
 
-            if (_interactiveSession is { } page && _heldButtons == 0 && page.RenderVersion != _appliedRenderVersion)
+            if (_interactiveSession is { } page && _heldButtons == 0 && page.RenderVersion != _appliedState.RenderVersion)
                 ApplyPageDocument(page.CurrentHtml());
 
             InvalidateRenderedContent();
@@ -3577,7 +3696,7 @@ internal sealed partial class BrowserApp : IDisposable
             {
                 _lastMovePoint = point;
                 DeliverPointer(input, point, PointerInputKind.Move);
-                if (_heldButtons == 0 && session.RenderVersion != _appliedRenderVersion)
+                if (_heldButtons == 0 && session.RenderVersion != _appliedState.RenderVersion)
                     ApplyPageDocument(session.CurrentHtml());
             }
 
@@ -3998,8 +4117,11 @@ internal sealed partial class BrowserApp : IDisposable
             Func<Uri, bool>? visited = VisitedLinkPredicate;
             // The view's own transport, so the print container shares its cache; see ShareSubresourceCacheWith.
             IBrowserRequestTransport transport = view.RequestTransport ?? network;
+            // The pictures of now: the page goes on while the dialog is open.
+            IReadOnlyDictionary<ulong, ILiveSurface>? canvasPictures =
+                view.CanvasSurfaces is { Count: > 0 } ? _interactiveSession?.CopyCanvasPictures() : null;
             return new BrowserPrintDocument(title, viewport =>
-                CreateContentContainer(html, baseUrl, transport, document, view, viewport, visited));
+                CreateContentContainer(html, baseUrl, transport, document, view, viewport, visited, canvasSurfaces: canvasPictures));
         }
 
         private string GetPageHtml()
@@ -4034,9 +4156,33 @@ internal sealed partial class BrowserApp : IDisposable
         private void DisposeRenderList()
         {
             HtmlGraphicsRenderList? renderList = _renderList;
+            HtmlGraphicsRenderList? before = _renderListBefore;
             _renderList = null;
+            _renderListBefore = null;
             _renderDirty = true;
             renderList?.Dispose();
+            before?.Dispose();
+        }
+
+        /// <summary>
+        /// Lets go of the render list because another one is coming (<see cref="_renderListBefore"/>). All other images are made
+        /// anew for each list, so a page without canvases does without the old one first: they would take twice the memory.
+        /// </summary>
+        private void RetireRenderList()
+        {
+            if (_container.CanvasSurfaces is not { Count: > 0 })
+            {
+                DisposeRenderList();
+                return;
+            }
+
+            _renderDirty = true;
+            if (_renderList is null)
+                return;
+
+            _renderListBefore?.Dispose();
+            _renderListBefore = _renderList;
+            _renderList = null;
         }
 
         internal bool HasSelectableTextAt(BPoint position) =>

@@ -48,7 +48,9 @@ The isolated render projection now carries a PNG in `data-broiler-canvas-bitmap`
 and Layout paints it as replaced image content while retaining the canvas tag,
 selectors and sizing rules. The script-visible DOM receives no synthetic attribute.
 A host with no encoder keeps its previous serialization behavior. An integration
-test checks an actual red screenshot pixel and canonical-DOM isolation.
+test checks an actual red screenshot pixel and canonical-DOM isolation. (Since replaced:
+the document has a number for each canvas, and the renderer asks a live surface for the
+picture. See [WebGL](webgl.md#how-a-picture-gets-on-screen).)
 
 **Layout.** The 104 original / 130 later CreepJS line-order reports came from unused
 line objects projected at (0,0), not reversed visible text. Fragment projection now

@@ -1,3 +1,5 @@
+using Broiler.HtmlBridge;
+
 namespace Broiler.Cli.Analysis;
 
 /// <summary>What <c>--analyze</c> was asked to do.</summary>
@@ -54,4 +56,7 @@ internal sealed record PageAnalysisOptions
     /// turns it off.
     /// </summary>
     public bool RenderInWindow { get; init; } = true;
+
+    /// <summary>Where the page's canvases get WebGL from (<c>--webgl</c>), or null for none.</summary>
+    public ICanvasContextProvider? CanvasContexts { get; init; }
 }

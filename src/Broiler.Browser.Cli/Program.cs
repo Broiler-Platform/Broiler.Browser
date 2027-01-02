@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Broiler.Browser;
 using Broiler.HTML.Image;
+using Broiler.HtmlBridge;
 using Broiler.HtmlBridge.Logging;
 
 namespace Broiler.Cli;
@@ -65,6 +67,7 @@ public class Program
         bool testEngines = false;
         bool fuzzLayout = false;
         bool followFirstLink = false;
+        bool webGL = false;
         bool diagnostics = false;
         string? diagnosticDir = null;
         string? diagnosticLog = null;
@@ -180,6 +183,9 @@ public class Program
                 case "--follow-first-link":
                     followFirstLink = true;
                     break;
+                case WebGLSetting.Switch:
+                    webGL = true;
+                    break;
                 case "--test-engines":
                     testEngines = true;
                     break;
@@ -253,6 +259,13 @@ public class Program
                 emitTotals: emitFuzzTotals);
         }
 
+        // Opened before any page is loaded, so that its user reads at once what it means and whether there is a driver. With
+        // several pages, each has a process of its own, which does this itself.
+        int pageCount = analyzeUrls.Count + evaluatePageUrls.Count + captureImageUrls.Count + urls.Count;
+        using WebGLCanvasContexts? canvasContexts = webGL && pageCount == 1 ? WebGLSetting.TurnOn() : null;
+        if (canvasContexts is not null)
+            Console.Error.WriteLine(WebGLSetting.Describe(canvasContexts));
+
         if (submitForm is not null && (analyzeUrls.Count == 0 || followFirstLink))
         {
             Console.Error.WriteLine("Error: '--submit-form' requires '--analyze' and cannot be combined with '--follow-first-link'.");
@@ -280,7 +293,9 @@ public class Program
                 sampleStacks,
                 !noWindow,
                 analysisTimeoutSeconds,
-                submitForm);
+                submitForm,
+                webGL,
+                canvasContexts);
         }
 
         // --evaluate-page is deliberately single-page: unlike a capture, its whole output is one
@@ -342,7 +357,8 @@ public class Program
                 fullPage,
                 followFirstLink,
                 timeoutSeconds,
-                diagnosticOptions.Directory);
+                diagnosticOptions.Directory,
+                webGL);
             EmitDiagnostics(diagHandler, diagnosticEntries);
             return exitCode;
         }
@@ -367,7 +383,7 @@ public class Program
         if (evaluatePageUrl is not null)
         {
             exitCode = await RunPageEvaluation(
-                evaluatePageUrl, output, evaluateExpressions, evaluateHtmlOutput, timeoutSeconds, width, height);
+                evaluatePageUrl, output, evaluateExpressions, evaluateHtmlOutput, timeoutSeconds, width, height, canvasContexts);
 
             if (diagnosticSession is not null)
             {
@@ -424,7 +440,7 @@ public class Program
 
                     try
                     {
-                        var service = new CaptureService();
+                        var service = new CaptureService(canvasContexts);
                         await service.CaptureImageAsync(imageOptions);
                         CaptureArtifactMetadata.WriteImageSidecar(output);
 
@@ -484,7 +500,7 @@ public class Program
 
                 try
                 {
-                    var service = new CaptureService();
+                    var service = new CaptureService(canvasContexts);
                     await service.CaptureAsync(captureOptions);
 
                     Console.WriteLine($"Capture saved to {output}");
@@ -537,7 +553,8 @@ public class Program
         string? htmlOutput,
         int timeoutSeconds,
         int width,
-        int height)
+        int height,
+        ICanvasContextProvider? canvasContexts)
     {
         if (output is null)
         {
@@ -566,7 +583,7 @@ public class Program
 
         try
         {
-            var service = new CaptureService();
+            var service = new CaptureService(canvasContexts);
             await service.EvaluatePageAsync(new PageEvaluationOptions
             {
                 Url = pageUrl,
@@ -623,7 +640,9 @@ public class Program
         bool sampleStacks,
         bool renderInWindow,
         int analysisTimeoutSeconds,
-        int? submitForm)
+        int? submitForm,
+        bool webGL,
+        ICanvasContextProvider? canvasContexts)
     {
         if (outputDir is null)
         {
@@ -663,6 +682,7 @@ public class Program
                     SampleStacks = sampleStacks,
                     RenderInWindow = renderInWindow,
                     Watchdog = analysisTimeoutSeconds == 0 ? null : TimeSpan.FromSeconds(analysisTimeoutSeconds),
+                    CanvasContexts = canvasContexts,
                 }).RunAsync();
             }
             catch (Exception ex)
@@ -701,6 +721,8 @@ public class Program
                 arguments.Add("--no-window");
             if (submitForm is { } index)
                 arguments.AddRange(["--submit-form", index.ToString(CultureInfo.InvariantCulture)]);
+            if (webGL)
+                arguments.Add(WebGLSetting.Switch);
             return arguments;
         });
 
@@ -764,7 +786,8 @@ public class Program
         bool fullPage,
         bool followFirstLink,
         int timeoutSeconds,
-        string? diagnosticDir)
+        string? diagnosticDir,
+        bool webGL)
     {
         if (captureImageUrls.Count > 0 && urls.Count > 0)
         {
@@ -808,6 +831,8 @@ public class Program
                 arguments.Add("--full-page");
             if (followFirstLink)
                 arguments.Add("--follow-first-link");
+            if (webGL)
+                arguments.Add(WebGLSetting.Switch);
             if (diagnosticDir is not null)
             {
                 // Named after the output file's stem, which is derived from the input, so a bundle is
@@ -882,6 +907,9 @@ public class Program
         Console.WriteLine("  --full-page            Capture the full page content");
         Console.WriteLine("  --follow-first-link    Follow the first link on the page before rendering");
         Console.WriteLine("  --timeout <SECS>       Navigation timeout in seconds (default: 30)");
+        Console.WriteLine("  --webgl                Let pages draw with WebGL (off by default). It does not conform to the");
+        Console.WriteLine("                         specification yet, and the pages' programs for the graphics card run");
+        Console.WriteLine("                         in your graphics driver: use it with pages that you trust");
         Console.WriteLine("  --test-engines         Run smoke tests for the embedded rendering engines");
         Console.WriteLine("  --fuzz-layout          Run layout fuzz testing with random HTML/CSS");
         Console.WriteLine("  --count <N>            Number of fuzz cases to generate (default: 1000)");

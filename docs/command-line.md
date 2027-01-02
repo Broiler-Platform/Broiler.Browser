@@ -41,6 +41,9 @@ page asked for and did not get. The bundle also keeps `exceptions.log` — every
 the process while it was open, the first-chance ones something caught included, each with the stack
 at the throw — and `messages.log`, every message the pipeline logged at every level.
 
+`--webgl` lets the pages of any of these draw with WebGL, which is off otherwise. Read [what it
+means](webgl.md) first.
+
 ## Analysing a page
 
 ```bash

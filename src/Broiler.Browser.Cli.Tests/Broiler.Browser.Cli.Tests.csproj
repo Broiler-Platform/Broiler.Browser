@@ -30,6 +30,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Which tests need a graphics driver, and what they do without one. -->
+    <Compile Include="..\Broiler.Browser.Core.Tests\WebGLFactAttribute.cs" Link="WebGLFactAttribute.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 

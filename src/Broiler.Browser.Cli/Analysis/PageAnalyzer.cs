@@ -239,6 +239,7 @@ internal sealed class PageAnalyzer
                 Profiler = profiler,
                 WrapLayoutView = layouts.Wrap,
                 Viewport = () => new Size(_options.Width, _options.Height),
+                CanvasContexts = _options.CanvasContexts,
             });
 
         var page = await _phases.RunAsync(
@@ -291,6 +292,7 @@ internal sealed class PageAnalyzer
             afterScripts = _phases.Run("serialize", scripted.Serialize, static h => string.Create(CultureInfo.InvariantCulture, $"{Encoding.UTF8.GetByteCount(h):N0} bytes after scripts"));
         }
 
+        var canvases = scripted?.CopyCanvasPictures();
         afterScripts ??= page.Content.Html;
         WriteText(output, "document-after-scripts.html", afterScripts, "the document as its scripts left it");
 
@@ -317,7 +319,8 @@ internal sealed class PageAnalyzer
                     fullPage: true,
                     outlineBoxes: true,
                     elementGeometry: true,
-                    _options.MaxFullPageHeight);
+                    _options.MaxFullPageHeight,
+                    canvases);
             },
             static r => string.Create(
                 CultureInfo.InvariantCulture,
@@ -417,7 +420,8 @@ internal sealed class PageAnalyzer
                     TimeSpan.FromSeconds(Math.Max(60, 4 * _options.TimeoutSeconds)),
                     recorder: network,
                     submitForm: _options.SubmitForm,
-                    navigationTimeout: TimeSpan.FromSeconds(_options.TimeoutSeconds));
+                    navigationTimeout: TimeSpan.FromSeconds(_options.TimeoutSeconds),
+                    canvasContexts: _options.CanvasContexts);
                 using var shownPage = shown.Page;
                 var analysis = state.Render?.Viewport;
                 var windowDocument = network.Snapshot().LastOrDefault(static r => r.Scope == "window" && r.Destination == "document");

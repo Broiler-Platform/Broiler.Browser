@@ -37,7 +37,8 @@ internal static class Program
         // do so under the settings of a program for Native AOT, which a build of one has too (eng/Broiler.NativeAot.props).
         Broiler.HTML.Graphics.HtmlGraphicsRuntime.EnsureInitialized();
 
-        if (!ConfirmPreviewSafetyNotice())
+        bool webGL = args.Contains(WebGLSetting.Switch, StringComparer.OrdinalIgnoreCase);
+        if (!ConfirmPreviewSafetyNotice(webGL))
             return 0;
 
         // app.manifest declares PerMonitorV2, and the loader applies that before Main runs — so this
@@ -48,14 +49,16 @@ internal static class Program
         // settled before the first window exists; Direct2DWindow reads the live DPI from creation on.
         _ = WindowNative.SetProcessDpiAwarenessContext(new IntPtr(-4)); // PER_MONITOR_AWARE_V2.
 
-        string? initialUrl = args.Length > 0 && !string.IsNullOrWhiteSpace(args[0]) ? args[0] : null;
+        string? initialUrl = args.FirstOrDefault(static arg =>
+            !string.IsNullOrWhiteSpace(arg) && !arg.Equals(WebGLSetting.Switch, StringComparison.OrdinalIgnoreCase));
 
         try
         {
             // The process's one profile: its cookies and network session serve every request the
             // window makes. Declared first so it is disposed last, after the window that uses it.
             using var profile = BrowserProfile.CreateDefault();
-            using var window = new BrowserWindow(initialUrl, profile);
+            using var canvasContexts = webGL ? WebGLSetting.TurnOn() : null;
+            using var window = new BrowserWindow(initialUrl, profile, canvasContexts);
             return window.Run();
         }
         catch (Exception ex)
@@ -75,12 +78,13 @@ internal static class Program
         return File.Exists(candidate) ? context.LoadFromAssemblyPath(candidate) : null;
     }
 
-    private static bool ConfirmPreviewSafetyNotice()
+    private static bool ConfirmPreviewSafetyNotice(bool webGL)
     {
-        const string message =
+        string message =
             "Broiler is an early preview; some human review records are still pending.\n\n" +
             "Risks: HTML/CSS/JS, images, downloads, network/file access, and Windows interop are not security-hardened. JavaScript is not a sandbox.\n\n" +
             "Recommendation: use controlled content only. Test unknown content in a VM or sandbox, restrict host, file, and network access, and use resource limits.\n\n" +
+            (webGL ? WebGLSetting.Notice + "\n\n" : string.Empty) +
             "Choose OK to continue or Cancel to exit.";
 
         return WindowNative.MessageBox(IntPtr.Zero, message, "Broiler Preview - Safety Notice", MbIconWarning | MbOkCancel) == IdOk;

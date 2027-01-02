@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html><head><title>PixiJS</title><style>body { margin: 0; background: #ddd } canvas { display: block; margin: 20px }</style></head>
+<body>
+<script src="pixi.min.js"></script>
+<script>
+// A scene of PixiJS: shapes, sprites, a mask, blend modes and a filter. Everything moves with each frame, and stands still after 20.
+(async function () {
+  var app = new PIXI.Application();
+  await app.init({ width: 360, height: 240, background: '#1d2733', antialias: true, preference: 'webgl', autoStart: false });
+  document.body.appendChild(app.canvas);
+
+  // The picture of the sprites is drawn on a canvas of two dimensions.
+  var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+  canvas.width = canvas.height = 32;
+  for (var i = 0; i < 16; i++) {
+    ctx.fillStyle = (i + (i >> 2)) % 2 ? '#fc3' : '#e63';
+    ctx.fillRect(i % 4 * 8, (i >> 2) * 8, 8, 8);
+  }
+  var texture = PIXI.Texture.from(canvas);
+
+  var sprites = [];
+  for (var n = 0; n < 40; n++) {
+    var sprite = new PIXI.Sprite(texture);
+    sprite.anchor.set(0.5);
+    sprite.position.set(20 + n % 10 * 35, 30 + (n / 10 | 0) * 20);
+    sprite.scale.set(0.3 + n % 5 * 0.1);
+    sprite.alpha = 0.4 + n % 4 * 0.2;
+    sprites.push(app.stage.addChild(sprite));
+  }
+
+  var star = new PIXI.Graphics().star(0, 0, 5, 50, 24).fill('#4ad').stroke({ width: 4, color: '#fff' });
+  star.position.set(90, 160);
+  app.stage.addChild(star);
+
+  var masked = new PIXI.Container(), hole = new PIXI.Graphics().circle(200, 165, 45).fill('#fff');
+  masked.addChild(new PIXI.Graphics().rect(150, 110, 100, 110).fill('#a4d'));
+  masked.addChild(new PIXI.Graphics().moveTo(150, 120).bezierCurveTo(190, 240, 210, 90, 250, 210).stroke({ width: 10, color: '#fe8' }));
+  masked.mask = hole;
+  app.stage.addChild(hole, masked);
+
+  var added = new PIXI.Graphics().roundRect(0, 0, 70, 50, 12).fill({ color: '#3a5' });
+  added.position.set(150, 105);
+  added.blendMode = 'add';
+  app.stage.addChild(added);
+
+  var soft = new PIXI.Graphics().circle(310, 165, 30).fill('#f55');
+  soft.filters = [new PIXI.BlurFilter({ strength: 6 })];
+  app.stage.addChild(soft);
+
+  var frame = 0;
+  app.ticker.add(function () {
+    frame++;
+    sprites.forEach(function (sprite, index) { sprite.rotation = frame * 0.03 * (index % 3 - 1); });
+    star.rotation = frame * 0.02;
+    if (frame === 20) {
+      app.render();
+      app.ticker.stop();
+      location.hash = 'done';
+    }
+  });
+  app.start();
+})().catch(function (error) { location.hash = 'failed'; console.error(error); });
+</script></body></html>

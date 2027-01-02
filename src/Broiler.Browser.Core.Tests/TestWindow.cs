@@ -5,6 +5,7 @@ using Broiler.Graphics.Imaging;
 using Broiler.Graphics.RenderList;
 using Broiler.Graphics.Rendering;
 using Broiler.Graphics.Text;
+using Broiler.HtmlBridge;
 using Broiler.Input;
 using Broiler.Input.Keyboard;
 using Broiler.Input.Mouse;
@@ -19,12 +20,13 @@ internal sealed class TestWindow : IDisposable
     private readonly ConcurrentQueue<Action> _posted = new();
     private readonly BrowserUiHost _host;
     private readonly BImageRenderer _renderer = new();
+    private readonly BrowserProfile _profile;
     private readonly BrowserApp _app;
     private BRenderList? _frame;
     private bool _tickArmed;
     private long _sequence;
 
-    public TestWindow(string url, Action<string>? copyText = null)
+    public TestWindow(string url, Action<string>? copyText = null, ICanvasContextProvider? canvasContexts = null)
     {
         _host = new BrowserUiHost(
             static () => new BSize(800, 600),
@@ -33,7 +35,8 @@ internal sealed class TestWindow : IDisposable
             _ => Presenting?.Invoke(),
             action => { _posted.Enqueue(action); return true; },
             setClipboardText: copyText);
-        _app = new BrowserApp(_host, () => _renderer, url, active => _tickArmed = active);
+        _profile = BrowserProfile.CreateEphemeral();
+        _app = new BrowserApp(_host, () => _renderer, url, active => _tickArmed = active, _profile, canvasContexts: canvasContexts);
     }
 
     /// <summary>Runs the page until it has nothing left to do, and the status line says <paramref name="status"/>.</summary>
@@ -277,6 +280,28 @@ internal sealed class TestWindow : IDisposable
             _frame = _app.RenderFrame();
     }
 
+    /// <summary>One tick of the window's animation timer, and the frame that it leads to. Answers whether a frame was due.</summary>
+    public bool Tick()
+    {
+        while (_posted.TryDequeue(out Action? action))
+            action();
+
+        if (PageHasWork)
+        {
+            _tickArmed = false;
+            _app.StepAnimation();
+        }
+
+        if (!_host.IsInvalidated)
+            return false;
+
+        _frame = _app.RenderFrame();
+        return true;
+    }
+
+    /// <summary>What was done to show the page so far.</summary>
+    public PageWork Work => _app.Work;
+
     /// <summary>Whether the page has work the window's animation tick would step.</summary>
     public bool PageHasWork => _app.HasPendingWork || _tickArmed;
 
@@ -319,6 +344,7 @@ internal sealed class TestWindow : IDisposable
     public void Dispose()
     {
         _app.Dispose();
+        _profile.Dispose();
         _renderer.Dispose();
         _host.Dispose();
     }

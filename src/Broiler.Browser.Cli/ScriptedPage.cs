@@ -1,3 +1,4 @@
+using Broiler.Graphics.Rendering;
 using Broiler.HtmlBridge;
 using Broiler.HtmlBridge.Core.Diagnostics;
 using Broiler.HtmlBridge.Dom;
@@ -147,6 +148,13 @@ internal sealed class ScriptedPage : IDisposable
         ResourceTrace.RecordBody(ResourceTraceKind.Document, _url, html, DiagnosticSession.AfterScriptsLabel);
         return html;
     }
+
+    /// <summary>
+    /// What the canvases show in the document that <see cref="Serialize"/> gave, by the numbers that it has for them. These
+    /// pictures stay when the page is gone.
+    /// </summary>
+    public IReadOnlyDictionary<ulong, ILiveSurface> CopyCanvasPictures() =>
+        _session?.CopyCanvasPictures() ?? new Dictionary<ulong, ILiveSurface>();
 
     /// <summary>
     /// Describes one evaluated value: its JavaScript <c>typeof</c>, and its string form.

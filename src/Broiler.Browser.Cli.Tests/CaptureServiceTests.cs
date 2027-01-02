@@ -142,6 +142,35 @@ public sealed class CaptureServiceTests : IDisposable
         Assert.Equal(120, image.Height);
     }
 
+    /// <summary>
+    /// What the page's scripts drew is in the picture, in whatever way that is taken. The page is gone by then. A frame's canvas is
+    /// there as well, where the picture has frames: Broiler.HTML leaves them out of one of the whole page, or of one at an anchor.
+    /// </summary>
+    [Theory(Timeout = 600000)]
+    [InlineData("", true)]
+    [InlineData("#here", false)]
+    [InlineData("", false, "--full-page")]
+    public async Task What_Scripts_Draw_Is_In_The_Picture(string fragment, bool hasFrames, params string[] arguments)
+    {
+        const string Drawing = "var x = document.querySelector('canvas').getContext('2d'); x.fillStyle = 'rgb(200, 100, 0)'; x.fillRect(0, 0, 30, 20);";
+        var output = _pages.Output("canvas.png");
+        var page = _pages.Write("canvas.html", $"""
+            <!DOCTYPE html>
+            <html><body style="margin: 0"><canvas id="here" width="30" height="20" style="display: block"></canvas>
+            <iframe style="display: block; border: 0; width: 60px; height: 40px" srcdoc="<body style='margin: 0'><canvas width='30' height='20' style='display: block'></canvas><script>{Drawing.Replace('\'', '`')}</script>"></iframe>
+            <script>{Drawing}</script></body></html>
+            """);
+
+        Assert.Equal(0, await Program.Main(["--capture-image", page + fragment, "--output", output, "--width", "64", "--height", "64", .. arguments]));
+
+        using var image = Broiler.Graphics.Imaging.BBitmap.Decode(output);
+        Assert.Equal([(200, 100, 0), hasFrames ? (200, 100, 0) : (255, 255, 255), (255, 255, 255)], new[] { (15, 10), (15, 30), (45, 30) }.Select(at =>
+        {
+            var pixel = image.GetPixel(at.Item1, at.Item2);
+            return ((int)pixel.R, (int)pixel.G, (int)pixel.B);
+        }));
+    }
+
     [Fact(Timeout = 600000)]
     public async Task Following_The_First_Link_Captures_The_Page_It_Links_To()
     {
